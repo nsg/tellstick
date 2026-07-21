@@ -48,7 +48,7 @@ version changes.
 
 ## License
 
-Apache 2.0, same as the upstream
+[Apache 2.0](./LICENSE), same as the upstream
 [home-assistant/addons](https://github.com/home-assistant/addons) repository.
 
 [my-badge]: https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg
