@@ -22,7 +22,9 @@ for device in $(bashio::config 'devices|keys'); do
     ATTR_CODE=$(bashio::config "devices[${device}].code")
     ATTR_UNIT=$(bashio::config "devices[${device}].unit")
     ATTR_FADE=$(bashio::config "devices[${device}].fade")
-  
+    ATTR_SYSTEM=$(bashio::config "devices[${device}].system")
+    ATTR_UNITS=$(bashio::config "devices[${device}].units")
+
     (
         echo ""
         echo "device {"
@@ -33,7 +35,7 @@ for device in $(bashio::config 'devices|keys'); do
         bashio::var.has_value "${DEV_MODEL}" \
             && echo "  model = \"${DEV_MODEL}\""
         
-        if bashio::var.has_value "${ATTR_HOUSE}${ATTR_CODE}${ATTR_UNIT}${ATTR_FADE}";
+        if bashio::var.has_value "${ATTR_HOUSE}${ATTR_CODE}${ATTR_UNIT}${ATTR_FADE}${ATTR_SYSTEM}${ATTR_UNITS}";
         then
             echo "  parameters {"
 
@@ -48,7 +50,13 @@ for device in $(bashio::config 'devices|keys'); do
 
             bashio::var.has_value "${ATTR_FADE}" \
                 && echo "    fade = \"${ATTR_FADE}\""
-            
+
+            bashio::var.has_value "${ATTR_SYSTEM}" \
+                && echo "    system = \"${ATTR_SYSTEM}\""
+
+            bashio::var.has_value "${ATTR_UNITS}" \
+                && echo "    units = \"${ATTR_UNITS}\""
+
             echo "  }"
         fi
         
@@ -64,6 +72,10 @@ socat TCP-LISTEN:50801,reuseaddr,fork UNIX-CONNECT:/tmp/TelldusEvents &
 
 # Run telldus-core daemon in the background
 /usr/local/sbin/telldusd --nodaemon < /dev/null &
+
+# Launch the Ingress web UI (served through Home Assistant Ingress on :8099)
+bashio::log.info "Starting web UI..."
+python3 /webui/app.py &
 
 # Listen for input to tdtool
 bashio::log.info "Starting event listener..."

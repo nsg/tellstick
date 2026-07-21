@@ -3,10 +3,15 @@ version: 2.2.0
 slug: tellstick
 name: TellStick
 description: TellStick and TellStick Duo service
-url: https://github.com/home-assistant/addons/tree/60abe1c/tellstick
+url: https://github.com/nsg/tellstick
 arch:
   - amd64
 image: ghcr.io/nsg/{arch}-addon-tellstick
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:remote
+panel_title: TellStick
+hassio_api: true
 options:
   devices:
     - house: A
@@ -33,7 +38,9 @@ schema:
       protocol: "match(arctech|brateck|comen|everflourish|fineoffset|fuhaote|\
                  hasta|ikea|kangtai|mandolyn|oregon|risingsun|sartano|\
                  silvanchip|upm|waveman|x10|yidong)"
+      system: str?
       unit: str?
+      units: str?
 startup: system
 stdin: true
 usb: true

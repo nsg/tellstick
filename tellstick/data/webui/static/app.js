@@ -1,0 +1,475 @@
+'use strict';
+
+/* ---------- Protocol / parameter matrix (drives the manual add form) ---------- */
+// Field builders return {key, label, hint, type?, options?}.
+const F = {
+  houseAP:       { key: 'house', label: 'House code', hint: 'A letter A–P set on the device' },
+  houseNum:      (min, max) => ({ key: 'house', label: 'House code', hint: `Number, ${min}–${max}` }),
+  houseTristate: { key: 'house', label: 'House code', hint: '8 tri-state dip positions using the characters 1, 0 and -, e.g. 10-110-0' },
+  houseLoose:    { key: 'house', label: 'House code', hint: 'House / group code (unverified — capture with Listen)' },
+  unit:          (min, max) => ({ key: 'unit',  label: 'Unit / button', hint: `Number, ${min}–${max}` }),
+  unitLoose:     { key: 'unit', label: 'Unit / button', hint: 'Unit number (unverified — capture with Listen)' },
+  code:          { key: 'code', label: 'Code', hint: 'Ten binary digits (0/1), e.g. 0100110001' },
+  system:        { key: 'system', label: 'System', hint: 'System code, 1–16' },
+  units:         { key: 'units',  label: 'Units', hint: 'Comma-separated unit list, 1–10, e.g. 1,2,3' },
+  fade:          { key: 'fade', label: 'Fade', hint: 'Smooth dimming', type: 'select', options: ['', 'true', 'false'] },
+};
+
+// protocol -> label + either models{ model -> [fields] } (model dropdown shown)
+// or fields[...] (no model; `model` is omitted from the POST body).
+const MATRIX = {
+  arctech: {
+    label: 'Arctech (Nexa, Proove, Anslut, Intertechno, CoCo)',
+    models: {
+      'codeswitch':           [F.houseAP, F.unit(1, 16)],
+      'selflearning-switch':  [F.houseNum(1, 67108863), F.unit(1, 16)],
+      'selflearning-dimmer':  [F.houseNum(1, 67108863), F.unit(1, 16)],
+      'bell':                 [F.houseAP],
+    },
+  },
+  everflourish: { label: 'Everflourish', fields: [F.houseNum(0, 16383), F.unit(1, 4)] },
+  brateck: { label: 'Brateck', fields: [F.houseTristate] },
+  comen: { label: 'Comen', fields: [F.houseLoose, F.unitLoose] },
+  fuhaote: { label: 'Fuhaote', fields: [F.code] },
+  hasta: { label: 'Hasta (blinds)', models: {
+    'selflearning': [F.houseNum(1, 65536), F.unit(1, 15)],
+  }},
+  ikea: { label: 'Ikea (Koppla)', fields: [F.system, F.units, F.fade] },
+  kangtai: { label: 'Kangtai', fields: [F.houseLoose, F.unitLoose] },
+  risingsun: { label: 'Risingsun', models: {
+    'codeswitch':    [F.houseNum(1, 4), F.unit(1, 4)],
+    'selflearning':  [F.houseNum(1, 33554432), F.unit(1, 16)],
+  }},
+  sartano: { label: 'Sartano', models: {
+    'codeswitch': [F.code],
+  }},
+  silvanchip: { label: 'Silvanchip', models: {
+    'ecosavers': [F.houseNum(1, 1048575), F.unit(1, 4)],
+    'kp100':     [F.houseNum(1, 1048575)],
+  }},
+  waveman: { label: 'Waveman', models: {
+    'codeswitch': [F.houseAP, F.unit(1, 16)],
+  }},
+  x10: { label: 'X10', models: {
+    'codeswitch': [F.houseAP, F.unit(1, 16)],
+  }},
+  yidong: { label: 'Yidong', fields: [F.unit(1, 4)] },
+};
+
+// Model list for a protocol (empty when the protocol has no model).
+function protoModels(protocol) {
+  const p = MATRIX[protocol];
+  return p && p.models ? Object.keys(p.models) : [];
+}
+
+// Field list for a protocol/model (falls back to a model-less field list).
+function protoFields(protocol, model) {
+  const p = MATRIX[protocol];
+  if (!p) return [];
+  if (p.models) return p.models[model] || [];
+  return p.fields || [];
+}
+
+/* ---------- Small helpers ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k === 'html') n.innerHTML = v;
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (v === true) n.setAttribute(k, '');
+    else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const kid of kids) if (kid != null) n.append(kid);
+  return n;
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);   // RELATIVE — served under ingress prefix
+  let body = null;
+  const txt = await res.text();
+  if (txt) { try { body = JSON.parse(txt); } catch (_) { body = null; } }
+  if (!res.ok) {
+    const msg = (body && body.error) || `${res.status} ${res.statusText}`;
+    throw new Error(msg);
+  }
+  return body;
+}
+
+function toast(msg, kind = 'ok') {
+  const t = el('div', { class: `toast ${kind}`, text: msg });
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), kind === 'err' ? 5000 : 3000);
+}
+
+function timeAgo(ts) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  return `${Math.floor(s / 3600)}h ago`;
+}
+
+/* ---------- Tabs & mode switching ---------- */
+$$('.tab').forEach(btn => btn.addEventListener('click', () => {
+  $$('.tab').forEach(b => b.setAttribute('aria-selected', b === btn));
+  ['devices', 'add', 'events'].forEach(id =>
+    $(`#tab-${id}`).hidden = (id !== btn.dataset.tab));
+}));
+
+$$('.mode').forEach(btn => btn.addEventListener('click', () => {
+  $$('.mode').forEach(b => b.setAttribute('aria-selected', b === btn));
+  $('#mode-listen').hidden = btn.dataset.mode !== 'listen';
+  $('#mode-manual').hidden = btn.dataset.mode !== 'manual';
+  if (btn.dataset.mode === 'manual') openForm();   // fresh manual form
+  else hideForm();
+}));
+
+/* ---------- Status / banner ---------- */
+async function loadStatus() {
+  try {
+    const s = await api('api/status');
+    $('#status').textContent =
+      `v${s.version}${s.mock ? ' · mock' : ''} · ${s.controllers} controller(s)`;
+    const banner = $('#banner');
+    if (s.save === 'memory') {
+      banner.textContent = 'Changes are live but could not be saved to the ' +
+        'add-on configuration — they will be lost on restart.';
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  } catch (e) { /* status is best-effort */ }
+}
+
+/* ---------- Devices ---------- */
+let confirmingDelete = null;   // id currently awaiting delete confirmation
+
+function paramSummary(d) {
+  const p = d.parameters || {};
+  const parts = [];
+  for (const k of ['house', 'unit', 'code', 'system', 'units', 'fade']) {
+    if (p[k] != null && p[k] !== '') parts.push(`${k} ${p[k]}`);
+  }
+  return parts.join(' · ');
+}
+
+function renderDevices(devices) {
+  const wrap = $('#devices');
+  wrap.textContent = '';
+  $('#devices-empty').hidden = devices.length > 0;
+
+  for (const d of devices) {
+    const m = d.methods || {};
+    const st = d.state || {};
+    const meta = [d.protocol, d.model].filter(Boolean).join(' / ') +
+      (paramSummary(d) ? ' — ' + paramSummary(d) : '');
+
+    const actions = el('div', { class: 'card-actions' });
+    if (m.on)  actions.append(el('button', { class: 'btn', text: 'On',  onclick: () => act(d.id, 'on') }));
+    if (m.off) actions.append(el('button', { class: 'btn', text: 'Off', onclick: () => act(d.id, 'off') }));
+
+    if (m.dim) {
+      const val = el('span', { class: 'dimval', text: String(st.dimvalue ?? 0) });
+      const slider = el('input', { type: 'range', min: '0', max: '255', value: String(st.dimvalue ?? 0) });
+      slider.addEventListener('input', () => { val.textContent = slider.value; });
+      slider.addEventListener('change', () => act(d.id, 'dim', Number(slider.value)));
+      actions.append(el('div', { class: 'dimrow' }, slider, val));
+    }
+    if (m.learn) actions.append(el('button', { class: 'btn', text: 'Learn', onclick: () => act(d.id, 'learn') }));
+    actions.append(el('button', { class: 'btn', text: 'Edit', onclick: () => editDevice(d) }));
+
+    // Inline delete confirm
+    if (confirmingDelete === d.id) {
+      actions.append(el('button', { class: 'danger-btn', text: 'Confirm delete', onclick: () => removeDevice(d.id) }));
+      actions.append(el('button', { class: 'ghost', text: 'Cancel', onclick: () => { confirmingDelete = null; renderDevices(devices); } }));
+    } else {
+      actions.append(el('button', { class: 'danger-btn', text: 'Delete', onclick: () => { confirmingDelete = d.id; renderDevices(devices); } }));
+    }
+
+    const stateTxt = st.lastcmd
+      ? `Last: ${st.lastcmd}${st.lastcmd === 'dim' && st.dimvalue != null ? ` (${st.dimvalue})` : ''}`
+      : '';
+
+    wrap.append(el('div', { class: 'card' },
+      el('div', { class: 'cname', text: d.name }),
+      el('div', { class: 'cmeta', text: meta }),
+      actions,
+      stateTxt ? el('div', { class: 'cstate', text: stateTxt }) : null,
+    ));
+  }
+}
+
+async function act(id, action, value) {
+  try {
+    const body = { action };
+    if (value != null) body.value = value;
+    await api(`api/devices/${id}/action`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (action === 'learn') toast('Learn command sent');
+    else if (action !== 'dim') toast(`Turned ${action}`);
+    loadDevices();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function removeDevice(id) {
+  try {
+    await api(`api/devices/${id}`, { method: 'DELETE' });
+    confirmingDelete = null;
+    toast('Device deleted');
+    loadDevices();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function loadDevices() {
+  try {
+    const data = await api('api/devices');
+    renderDevices(data.devices || []);
+  } catch (e) { /* transient poll error, stay quiet */ }
+}
+
+/* ---------- Add / Edit form ---------- */
+function fillProtocols() {
+  const sel = $('#f-protocol');
+  if (sel.options.length) return;   // build once
+  sel.append(el('option', { value: '', text: '— choose —' }));
+  Object.keys(MATRIX).sort().forEach(p =>
+    sel.append(el('option', { value: p, text: MATRIX[p].label })));
+}
+
+function fillModels(protocol, selected) {
+  const sel = $('#f-model');
+  sel.textContent = '';
+  const models = protoModels(protocol);
+  $('#f-model-wrap').hidden = models.length === 0;
+  for (const m of models) {
+    sel.append(el('option', { value: m, text: m, selected: m === selected }));
+  }
+  renderFields(protocol, sel.value);
+}
+
+function renderFields(protocol, model, values = {}) {
+  const box = $('#f-fields');
+  box.textContent = '';
+  const fields = protoFields(protocol, model);
+  for (const f of fields) {
+    let input;
+    if (f.type === 'select') {
+      input = el('select', { id: `field-${f.key}`, 'data-key': f.key });
+      for (const o of f.options) input.append(el('option', { value: o, text: o || '(default)' }));
+      if (values[f.key] != null) input.value = values[f.key];
+    } else {
+      input = el('input', { type: 'text', id: `field-${f.key}`, 'data-key': f.key,
+        value: values[f.key] != null ? values[f.key] : '' });
+    }
+    box.append(el('label', { text: f.label },
+      input,
+      el('span', { class: 'fhint', text: f.hint })));
+  }
+}
+
+$('#f-protocol').addEventListener('change', e => fillModels(e.target.value));
+$('#f-model').addEventListener('change', e => renderFields($('#f-protocol').value, e.target.value));
+
+function openForm(prefill = {}) {
+  fillProtocols();
+  $('#learn-prompt').hidden = true;
+  $('#f-id').value = prefill.id || '';
+  $('#f-name').value = prefill.name || '';
+  $('#form-title').textContent = prefill.id ? 'Edit device' : 'New device';
+  $('#f-submit').textContent = prefill.id ? 'Save changes' : 'Add device';
+
+  const proto = prefill.protocol && MATRIX[prefill.protocol] ? prefill.protocol : '';
+  $('#f-protocol').value = proto;
+  fillModels(proto, prefill.model);
+  if (proto) renderFields(proto, $('#f-model').value, prefill.parameters || {});
+
+  $('#dev-form').hidden = false;
+}
+
+function hideForm() { $('#dev-form').hidden = true; }
+
+function editDevice(d) {
+  // Switch to Add tab + manual mode, load device into form
+  $('.tab[data-tab="add"]').click();
+  $('.mode[data-mode="manual"]').setAttribute('aria-selected', 'true');
+  $('.mode[data-mode="listen"]').setAttribute('aria-selected', 'false');
+  $('#mode-listen').hidden = true;
+  $('#mode-manual').hidden = false;
+  openForm(d);
+}
+
+$('#f-cancel').addEventListener('click', hideForm);
+
+$('#dev-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = $('#f-id').value;
+  const protocol = $('#f-protocol').value;
+  if (!protocol) { toast('Choose a protocol', 'err'); return; }
+
+  const parameters = {};
+  $$('#f-fields [data-key]').forEach(inp => {
+    if (inp.value !== '') parameters[inp.getAttribute('data-key')] = inp.value;
+  });
+
+  const payload = {
+    name: $('#f-name').value.trim(),
+    protocol,
+    model: $('#f-model-wrap').hidden ? undefined : $('#f-model').value,
+    parameters,
+  };
+
+  const submit = $('#f-submit');
+  submit.disabled = true;
+  try {
+    let res;
+    if (id) {
+      res = await api(`api/devices/${id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      toast('Device updated');
+      hideForm();
+    } else {
+      res = await api('api/devices', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      toast('Device added');
+      hideForm();
+      maybePromptLearn(res.device);
+    }
+    loadDevices();
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+// After adding a self-learning device, offer to send the learn command.
+function maybePromptLearn(device) {
+  if (!device || !device.methods || !device.methods.learn) return;
+  const prompt = $('#learn-prompt');
+  prompt.hidden = false;
+  $('#learn-btn').onclick = () => act(device.id, 'learn');
+  $('#learn-done').onclick = () => { prompt.hidden = true; };
+}
+
+/* ---------- Listen mode (from api/events) ---------- */
+const listenSeen = new Map();   // signature -> {event, count, node}
+
+function eventSig(ev) {
+  return [ev.protocol, ev.model, ev.house, ev.unit, ev.code].map(x => x ?? '').join('|');
+}
+
+function addListenRow(ev) {
+  if (!ev.protocol) return;   // need at least a protocol to prefill
+  const sig = eventSig(ev);
+  const seen = listenSeen.get(sig);
+  if (seen) {
+    seen.count += (ev.count || 1);
+    $('.badge', seen.node).textContent = `×${seen.count}`;
+    return;
+  }
+  $('#listen-empty').hidden = true;
+  const bits = [];
+  if (ev.house != null) bits.push(`house ${ev.house}`);
+  if (ev.unit != null) bits.push(`unit ${ev.unit}`);
+  if (ev.code != null) bits.push(`code ${ev.code}`);
+  if (ev.method) bits.push(ev.method);
+
+  const title = [ev.protocol, ev.model].filter(Boolean).join(' / ');
+  const row = el('button', { class: 'listen-row', type: 'button',
+    onclick: () => prefillFromEvent(ev) },
+    el('div', {},
+      el('div', { text: title }),
+      el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' })),
+    el('span', { class: 'badge', text: `×${ev.count || 1}` }));
+
+  listenSeen.set(sig, { count: ev.count || 1, node: row });
+  $('#listen-list').prepend(row);
+}
+
+function prefillFromEvent(ev) {
+  // Only keep params meaningful for a manual entry.
+  const parameters = {};
+  ['house', 'unit', 'code'].forEach(k => { if (ev[k] != null) parameters[k] = String(ev[k]); });
+  // Choose a model that exists for this protocol, defaulting to the first.
+  let model;
+  if (MATRIX[ev.protocol]) {
+    const models = protoModels(ev.protocol);
+    model = (ev.model && models.includes(ev.model)) ? ev.model : models[0];
+  }
+  // Switch to manual view so the form shows, then populate.
+  $('.mode[data-mode="manual"]').setAttribute('aria-selected', 'true');
+  $('.mode[data-mode="listen"]').setAttribute('aria-selected', 'false');
+  $('#mode-listen').hidden = true;
+  $('#mode-manual').hidden = false;
+  openForm({ protocol: MATRIX[ev.protocol] ? ev.protocol : '', model, parameters });
+  $('#f-name').focus();
+}
+
+/* ---------- Events & sensors feed ---------- */
+let eventCursor = 0;
+const feedMax = 200;
+
+function renderEvents(events) {
+  if (!events.length) return;
+  $('#events-empty').hidden = true;
+  const feed = $('#event-feed');
+  for (const ev of events) {
+    const meta = ['protocol', 'model', 'house', 'unit', 'code', 'method', 'group']
+      .filter(k => ev[k] != null && ev[k] !== '')
+      .map(k => `${k}=${ev[k]}`).join(' ');
+    feed.prepend(el('div', { class: 'event-row' },
+      el('span', { class: 'ets', text: new Date(ev.ts * 1000).toLocaleTimeString() }),
+      el('span', { text: meta || ev.raw || ev.class || 'event' }),
+      ev.count > 1 ? el('span', { class: 'ecount', text: `×${ev.count}` }) : null));
+    addListenRow(ev);
+  }
+  while (feed.children.length > feedMax) feed.lastChild.remove();
+}
+
+async function loadEvents() {
+  try {
+    const data = await api(`api/events?since=${eventCursor}`);
+    if (typeof data.last === 'number') eventCursor = data.last;
+    renderEvents(data.events || []);
+  } catch (e) { /* transient */ }
+}
+
+function renderSensors(sensors) {
+  $('#sensors-empty').hidden = sensors.length > 0;
+  const tb = $('#sensor-rows');
+  tb.textContent = '';
+  for (const s of sensors) {
+    const d = s.data || {};
+    tb.append(el('tr', {},
+      el('td', { text: [s.protocol, s.model].filter(Boolean).join(' / ') }),
+      el('td', { text: s.sensor_id != null ? String(s.sensor_id) : '' }),
+      el('td', { text: d.temperature != null ? `${d.temperature}°` : '—' }),
+      el('td', { text: d.humidity != null ? `${d.humidity}%` : '—' }),
+      el('td', { text: s.ts ? timeAgo(s.ts) : '' })));
+  }
+}
+
+async function loadSensors() {
+  try {
+    const data = await api('api/sensors');
+    renderSensors(data.sensors || []);
+  } catch (e) { /* transient */ }
+}
+
+/* ---------- Boot & polling ---------- */
+loadStatus();
+loadDevices();
+loadEvents();
+loadSensors();
+
+setInterval(loadDevices, 2000);
+setInterval(loadEvents, 2000);
+setInterval(loadSensors, 5000);
+setInterval(loadStatus, 10000);

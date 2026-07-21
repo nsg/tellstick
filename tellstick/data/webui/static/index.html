@@ -1,0 +1,108 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TellStick</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%2303a9f4'/><circle cx='8' cy='5' r='2' fill='%23fff'/><rect x='6' y='8' width='4' height='5' rx='1' fill='%23fff'/></svg>">
+<link rel="stylesheet" href="style.css">
+
+<div id="banner" class="banner" hidden></div>
+
+<header class="topbar">
+  <h1>TellStick</h1>
+  <span id="status" class="status"></span>
+</header>
+
+<nav class="tabs">
+  <button class="tab" data-tab="devices" aria-selected="true">Devices</button>
+  <button class="tab" data-tab="add">Add device</button>
+  <button class="tab" data-tab="events">Events &amp; sensors</button>
+</nav>
+
+<main>
+  <!-- Devices -->
+  <section id="tab-devices" class="panel">
+    <div id="devices" class="cards"></div>
+    <p id="devices-empty" class="empty" hidden>No devices yet. Use the “Add device” tab.</p>
+  </section>
+
+  <!-- Add device -->
+  <section id="tab-add" class="panel" hidden>
+    <div class="modeswitch">
+      <button class="mode" data-mode="listen" aria-selected="true">Listen</button>
+      <button class="mode" data-mode="manual">Manual</button>
+    </div>
+
+    <!-- Listen mode -->
+    <div id="mode-listen" class="mode-body">
+      <p class="hint">
+        Press a button on the remote you want to pair, or the physical
+        transmitter for the wall switch. Received signals appear below —
+        click one to pre-fill the form.
+      </p>
+      <div class="listen-head">
+        <span class="live-dot"></span> Listening…
+      </div>
+      <div id="listen-list" class="listen-list"></div>
+      <p id="listen-empty" class="empty">Waiting for a signal…</p>
+    </div>
+
+    <!-- Manual mode -->
+    <div id="mode-manual" class="mode-body" hidden>
+      <p class="hint">Pick a protocol, then a model. Only the fields that
+        protocol needs are shown.</p>
+    </div>
+
+    <!-- Shared add/edit form (populated by both modes) -->
+    <form id="dev-form" class="dev-form" hidden>
+      <h2 id="form-title">New device</h2>
+      <input type="hidden" id="f-id">
+
+      <label>Name
+        <input type="text" id="f-name" required placeholder="Living room lamp">
+      </label>
+
+      <label>Protocol
+        <select id="f-protocol" required></select>
+      </label>
+
+      <label id="f-model-wrap">Model
+        <select id="f-model"></select>
+      </label>
+
+      <div id="f-fields" class="fields"></div>
+
+      <div class="form-actions">
+        <button type="submit" class="primary" id="f-submit">Add device</button>
+        <button type="button" class="ghost" id="f-cancel">Cancel</button>
+      </div>
+    </form>
+
+    <!-- Learn prompt shown after adding a self-learning device -->
+    <div id="learn-prompt" class="learn-prompt" hidden>
+      <p><strong>Almost done.</strong> Put the receiver in learn mode
+        (usually hold its button until it blinks), then press Learn to
+        pair it with this controller.</p>
+      <div class="form-actions">
+        <button type="button" class="primary" id="learn-btn">Learn</button>
+        <button type="button" class="ghost" id="learn-done">Done</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Events & sensors -->
+  <section id="tab-events" class="panel" hidden>
+    <h2>Sensors</h2>
+    <table class="sensors">
+      <thead><tr><th>Protocol / model</th><th>ID</th><th>Temp</th><th>Humidity</th><th>Updated</th></tr></thead>
+      <tbody id="sensor-rows"></tbody>
+    </table>
+    <p id="sensors-empty" class="empty">No sensor readings yet.</p>
+
+    <h2>Raw event feed</h2>
+    <div id="event-feed" class="event-feed"></div>
+    <p id="events-empty" class="empty">No events yet.</p>
+  </section>
+</main>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="app.js"></script>

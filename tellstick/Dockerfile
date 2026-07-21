@@ -11,6 +11,7 @@ RUN \
         confuse \
         libftdi1 \
         libstdc++ \
+        python3 \
         socat \
     && apk add --no-cache --virtual .build-dependencies \
         argp-standalone \
@@ -44,5 +45,6 @@ RUN \
 
 # Copy data for add-on
 COPY data/run.sh /
+COPY data/webui /webui
 
 CMD [ "/run.sh" ]
