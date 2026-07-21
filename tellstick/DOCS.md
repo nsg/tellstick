@@ -1,50 +1,122 @@
 # Home Assistant Add-on: TellStick
 
+Control 433 MHz TellStick and TellStick Duo devices from Home Assistant.
+
+Starting with **3.0.0** the add-on ships a web UI (opened from the sidebar
+through Home Assistant Ingress) for adding, controlling and pairing devices
+without hand-writing configuration. The YAML configuration and the stdin
+service calls from earlier versions are still supported.
+
 ## Installation
 
 Follow these steps to get the add-on installed on your system:
 
-1. Navigate in your Home Assistant frontend to **Settings** -> **Add-ons** -> **Add-on store**.
+1. Navigate in your Home Assistant frontend to **Settings** -> **Add-ons** ->
+   **Add-on store**.
 2. Find the "TellStick" add-on and click it.
-3. Click on the "INSTALL" button.
+3. Click on the **INSTALL** button.
+4. Start the add-on. A **TellStick** entry appears in the sidebar.
 
-## How to use
+If you are migrating from the official add-on, copy your existing `devices:`
+list into the **Configuration** tab before starting — the add-on keeps the same
+YAML format.
 
-### Starting the add-on
+## Using the web UI
 
-After installation you are presented with a default and example configuration,
-to alter this you must follow both the JSON format and also be aligned with
-the [valid parameters for Tellstick configuration file (tellstick.conf)][conf].
+The web UI is the recommended way to manage devices. Open it from the
+**TellStick** item in the Home Assistant sidebar (it is served over Ingress, so
+no ports are exposed and access is protected by your Home Assistant login).
 
-1. Adjust the add-on configuration to match your devices. See the add-on
-   configuration options below for more details.
-2. Save the add-on configuration by clicking the "SAVE" button.
-3. Start the add-on.
+The page has three sections: **Devices**, **Add device**, and
+**Events & sensors**.
 
-### Home Assistant integration
+### Devices
 
-You will need to add internal communication details to the `configuration.yaml`
-file to enable the integration with the add-on.
+The Devices section lists every configured device with its protocol, model and
+parameters, plus controls:
 
-```yaml
-# Example configuration.yaml entry
-tellstick:
-    host: core-tellstick
-    port: [50800, 50801]
-```
+- **On** / **Off** — send the command immediately.
+- **Dim** slider — shown only for dimmer devices (`selflearning-dimmer`).
+- **Learn** — shown only for self-learning devices; see below.
+- **Edit** — change a device's name or parameters.
+- **Delete** — remove the device (with a confirmation prompt).
 
-To add lights, sensors and switches to Home Assistant, you need to follow the
-guidelines for each type individually that is described for Home Assistant.
+Each action gives immediate feedback, and the change is applied to the TellStick
+straight away — no add-on restart is required.
 
-For more information, check the Home Assistant documentation:
+### Add device — Listen mode
 
-<https://www.home-assistant.io/components/tellstick/>
+Listen mode captures the RF signals your TellStick Duo receives and turns them
+into ready-to-save device entries. This is the quickest way to pair an existing
+remote or wall switch.
 
-## Configuration
+1. Open **Add device** and choose **Listen**.
+2. The panel shows incoming RF events as they arrive.
+3. **Press a button on the remote** you want to pair (or trigger the physical
+   transmitter for a wall switch). Its signal appears in the list, showing the
+   detected protocol, model, house/unit and command.
+4. Click the captured row. The add form opens **pre-filled** with the decoded
+   parameters — you only need to type a name.
+5. Save. The device is added live and starts working immediately.
 
-After installation you are presented with a default and example configuration,
-to alter this you must follow both the JSON format and also be aligned with
-the [valid parameters for Tellstick configuration file (tellstick.conf)][conf].
+Repeated identical signals are grouped together with a count, so holding a
+button does not flood the list.
+
+> Listen mode requires a **TellStick Duo** (or another controller with a
+> receiver). The original TellStick can only transmit.
+
+### Add device — Manual (guided)
+
+If you know the device parameters, or the device cannot be captured, use the
+guided manual form:
+
+1. Open **Add device** and choose **Manual**.
+2. Pick a **protocol**. The form then shows a **model** choice (when the
+   protocol has more than one) and only the parameter fields that protocol
+   actually uses, each with an inline hint and its allowed range.
+3. Fill in the fields and save.
+
+The form is driven by the same protocol reference documented below, so you no
+longer need the old (now offline) Telldus developer wiki to work out which
+parameters a protocol expects.
+
+### Learn (self-learning devices)
+
+Self-learning receivers (for example Nexa/Arctech `selflearning-switch` and
+`selflearning-dimmer`) must be paired with the code the add-on transmits:
+
+1. Add the device (via Listen or Manual) and save it.
+2. Put the physical receiver into **learn mode** (usually by holding its button
+   until it flashes — check the device's manual).
+3. Click **Learn** for that device in the UI.
+
+The receiver stores the code and will then respond to On/Off/Dim.
+
+### Live apply and persistence
+
+Changes made in the UI are applied to the running TellStick daemon immediately
+and are also written back to the add-on's **Configuration** (`devices:` list)
+through the Supervisor, so the Configuration tab stays the single source of
+truth and your devices survive a restart.
+
+If the add-on cannot write back to its options for some reason, the UI keeps
+working but shows a warning banner: your changes are live but will be lost on
+the next restart until you also save them in the Configuration tab.
+
+### Events & sensors
+
+This section shows a live feed of raw RF events (useful for debugging what the
+Duo is hearing) and a table of readings from detected 433 MHz sensors
+(temperature / humidity and similar).
+
+## YAML configuration
+
+Editing the **Configuration** tab directly is still fully supported, and is what
+the web UI writes to. After changing YAML by hand you must **restart the add-on**
+for the changes to take effect (the UI applies changes without a restart).
+
+Each entry must follow the add-on's option schema, which mirrors the parameters
+of a Telldus `tellstick.conf` device block.
 
 Example add-on configuration:
 
@@ -52,116 +124,175 @@ Example add-on configuration:
 devices:
   - id: 1
     name: Example device
-    protocol: everflourish
+    protocol: arctech
     model: selflearning-switch
-    house: A
-    unit: '1'
+    house: "12345678"
+    unit: "1"
   - id: 2
-    name: Example device two
-    protocol: everflourish
-    model: selflearning-switch
-    house: A
-    unit: '2'
+    name: Living room lamp
+    protocol: ikea
+    system: "1"
+    units: "1,2"
+    fade: "true"
 ```
-
-Please note: After any changes have been made to the configuration,
-you need to restart the add-on for the changes to take effect.
 
 ### Option: `devices` (required)
 
-Add one or more devices entries to the add-on configuration for each
-device you'd like to add. Please note the comma separator between each
-device (see example above).
+Add one or more device entries, one per device you want to control.
 
 #### Option: `devices.id` (required)
 
-A unique number / identifier that must be unique for each device.
+A unique number that identifies the device. Must be unique across all devices.
 
 #### Option: `devices.name` (required)
 
-A name for your device, making it easier to identify it.
+A friendly name for the device.
 
 #### Option: `devices.protocol` (required)
 
-This is the protocol the device uses. For a full list of supported protocols
-(and thus valid values for this configuration option), check the
-TellStick [protocol list][protocol-list].
+The protocol the device uses. See the [protocol reference](#protocol-reference)
+below for valid values and the parameters each one needs.
 
 #### Option: `devices.model` (optional)
 
-The model parameter is only used by some protocols where there exists different
-types of devices using the same protocol. This can be dimmers versus non-dimmers,
-codeswitch versus self-learning, etc.
+Used by protocols that ship different device types on the same protocol — for
+example `codeswitch` versus `selflearning-switch` versus `selflearning-dimmer`
+for `arctech`. Leave it out for protocols that do not use a model.
 
 #### Option: `devices.house` (optional)
 
-Depending on protocol the values here can vary a lot to identify
-or group per house or type.
+House / group identifier. The accepted values depend on the protocol (a letter
+`A`–`P`, a large number, or tri-state dip-switch positions) — see the reference
+table.
 
 #### Option: `devices.unit` (optional)
 
-Unit identifier, in most cases a value between 1 to 16 and often used in
-combination with the house.
-
-#### Option: `devices.fade` (optional)
-
-Fade is either `true` or `false` and tells a dimmer if it should fade smooth
-or instant between values (only for IKEA protocol as it seems).
+Unit identifier, in most cases a value between 1 and 16, usually combined with
+`house`.
 
 #### Option: `devices.code` (optional)
 
-A number series based on ones and zeroes often used for dip-switch based devices.
+A string of ones and zeroes representing dip-switch positions, used by
+dip-switch based protocols such as `fuhaote` and `sartano`.
 
-## Service calls
+#### Option: `devices.fade` (optional)
 
-If you wish to teach a self-learning device in your TellStick configuration:
+`"true"` or `"false"`. Tells a dimmer whether to fade smoothly or switch
+instantly between levels. Used by the `ikea` protocol.
 
-Go to Home Assistant service call in Developer tools and select:
+#### Option: `devices.system` (optional)
+
+**New in 3.0.0.** System / group number for the `ikea` protocol
+(range `1`–`16`).
+
+#### Option: `devices.units` (optional)
+
+**New in 3.0.0.** Comma-separated list of unit numbers for the `ikea` protocol,
+each in the range `1`–`10` (for example `"1,2,3"`). The IKEA protocol could not
+be configured at all before this release.
+
+> Values that look like numbers (`unit`, `code`, `system`, `units`, `fade`)
+> should be quoted as strings in YAML, as in the examples above.
+
+## Protocol reference
+
+This table replaces the old `developer.telldus.com` wiki links, which are no
+longer reachable. Ranges were verified against the Telldus `TellStick_conf`
+documentation. The web UI's manual-add form is driven by the same data.
+
+| Protocol | Model(s) | Parameters | Notes |
+|----------|----------|------------|-------|
+| `arctech` (Nexa, Proove, Anslut, Intertechno, CoCo) | `codeswitch`, `bell`, `selflearning-switch`, `selflearning-dimmer` | `house`, `unit` | `codeswitch`/`bell`: `house` `A`–`P`. Self-learning: `house` `1`–`67108863`, `unit` `1`–`16`. `bell` has no `unit`. |
+| `brateck` | — | `house` | `house` = 8 tri-state positions using the characters `1`, `0`, `-`. No `unit`. |
+| `comen` | — | `house`, `unit` | Not on the reference wiki; use Listen mode to capture values. |
+| `everflourish` | — | `house`, `unit` | `house` `0`–`16383`, `unit` `1`–`4`. |
+| `fuhaote` | — | `code` | `code` = ten binary digits (dip switches). |
+| `hasta` (blinds) | `selflearning` | `house`, `unit` | `house` `1`–`65536`, `unit` `1`–`15`. |
+| `ikea` (Koppla) | — | `system`, `units`, `fade` | `system` `1`–`16`, `units` comma-separated `1`–`10`, `fade` `true`/`false`. No `model`. |
+| `kangtai` | — | `house`, `unit` | TellStick Net compatible; not detailed on the reference wiki. |
+| `risingsun` | `codeswitch`, `selflearning` | `house`, `unit` | `codeswitch`: `house` `1`–`4`, `unit` `1`–`4`. `selflearning`: `house` `1`–`33554432`, `unit` `1`–`16`. |
+| `sartano` | `codeswitch` | `code` | `code` = ten binary digits. No `house`. |
+| `silvanchip` | `ecosavers`, `kp100` | `house`, `unit` | `ecosavers`: `house` `1`–`1048575`, `unit` `1`–`4`. `kp100`: `house` `1`–`1048575`, no `unit`. |
+| `waveman` | `codeswitch` | `house`, `unit` | `house` `A`–`P`, `unit` `1`–`16`. |
+| `x10` | `codeswitch` | `house`, `unit` | `house` `A`–`P`, `unit` `1`–`16`. |
+| `yidong` | — | `unit` | `unit` `1`–`4`. |
+
+### Sensor protocols
+
+These are receive-only and are detected automatically — there is nothing to
+configure. Their readings appear in the **Events & sensors** section and, once
+integrated, as Home Assistant sensors.
+
+| Protocol | Models |
+|----------|--------|
+| `fineoffset` | `temperature`, `temperaturehumidity` |
+| `mandolyn` | `temperature`, `temperaturehumidity` |
+| `oregon` | `temperature`, `temperaturehumidity` |
+| `upm` | `temperature`, `temperaturehumidity` |
+
+## Home Assistant integration
+
+The add-on runs the TellStick daemon; to expose its switches, lights and sensors
+as Home Assistant entities you add the `tellstick` integration to your
+`configuration.yaml`, pointing it at the add-on:
+
+```yaml
+# Example configuration.yaml entry
+tellstick:
+  host: core-tellstick
+  port: [50800, 50801]
+```
+
+`port` must be the pair `[50800, 50801]` when connecting to the add-on with
+`host`.
+
+> **Status of the `tellstick` integration.** The core `tellstick` integration is
+> a **legacy** integration in Home Assistant. As of the 2026 releases it is still
+> shipped and functional, but it receives no active development and could be
+> removed in a future release. This add-on's web UI does not depend on the
+> integration — you can add and control devices from the sidebar panel
+> regardless — but the integration is what surfaces devices as Home Assistant
+> entities for automations and dashboards.
+
+For the current details, see the Home Assistant documentation:
+<https://www.home-assistant.io/integrations/tellstick/>
+
+## Service calls (stdin interface)
+
+The web UI is the primary way to control and pair devices, but the original
+`hassio.addon_stdin` service interface is still supported and can be handy for
+automations and scripts.
+
+To teach a self-learning device from an automation or Developer Tools, call:
 
 - Service: `hassio.addon_stdin`
-- Enter service Data:
+- Service data:
   `{"addon":"core_tellstick","input":{"function":"learn","device":"1"}}`
 
-Replace `1` with the corresponding ID of the device in your TellStick configuration.
+Replace `1` with the device ID from your configuration.
 
-You can also use this to list devices or sensors and read the output in the
-add-on log: `{"addon":"core_tellstick","input":{"function":"list-sensors"}}`
+You can also list devices and sensors and read the result in the add-on log:
+`{"addon":"core_tellstick","input":{"function":"list-sensors"}}`
 
 ### Supported service commands
 
-- `"function":"list"`
-  List currently configured devices with name and device id and all discovered sensors.
-  
-- `"function":"list-sensors"`
-  
-- `"function":"list-devices"`
-  Alternative devices/sensors listing: Shows devices and/or sensors using key=value
-  format (with tabs as separators, one device/sensor per line, no header lines.)
-
-- `"function":"on","device":"x"`
-  Turns on device. ’x’ could either be an integer of the device-id,
-  or the name of the device.
-
-- `"function":"off","device":"x"`
-  Turns off device. ’x’ could either be an integer of the device-id,
-  or the name of the device.
+- `"function":"list"` — list configured devices (name and id) and all discovered
+  sensors.
+- `"function":"list-sensors"` — list discovered sensors only.
+- `"function":"list-devices"` — list devices/sensors in `key=value` format (tab
+  separated, one per line, no headers).
+- `"function":"on","device":"x"` — turn on device `x` (a device id or name).
+- `"function":"off","device":"x"` — turn off device `x` (a device id or name).
+- `"function":"learn","device":"x"` — pair a self-learning device `x`.
 
 ## Support
 
-Got questions?
+Got questions, found a bug, or want to request a feature?
 
-You have several options to get them answered:
+This is an actively maintained fork. Please open an issue on the fork's tracker:
 
-- The [Home Assistant Discord Chat Server][discord].
-- The Home Assistant [Community Forum][forum].
-- Join the [Reddit subreddit][reddit] in [/r/homeassistant][reddit]
+- **Issues:** <https://github.com/nsg/tellstick/issues>
 
-In case you've found a bug, please [open an issue on our GitHub][issue].
-
-[conf]: http://developer.telldus.com/wiki/TellStick_conf
-[discord]: https://discord.gg/c5DvZ4e
-[forum]: https://community.home-assistant.io
-[issue]: https://github.com/home-assistant/addons/issues
-[protocol-list]: http://developer.telldus.com/wiki/TellStick_conf
-[reddit]: https://reddit.com/r/homeassistant
-[repository]: https://github.com/hassio-addons/repository
+General Home Assistant help is also available on the
+[Community Forum](https://community.home-assistant.io) and the
+[Home Assistant Discord](https://discord.gg/c5DvZ4e).

@@ -3,5 +3,52 @@ configuration:
   devices:
     name: Devices
     description: >-
-      Add one or more devices entries to the add-on configuration for each
-      device you'd like to add.
+      Devices controlled by the TellStick. You can manage these from the
+      TellStick panel in the sidebar (add via "listen" or a guided form,
+      control, learn and delete) or edit them here as YAML. Changes made here
+      require an add-on restart.
+    fields:
+      id:
+        name: ID
+        description: A unique number identifying the device.
+      name:
+        name: Name
+        description: A friendly name for the device.
+      protocol:
+        name: Protocol
+        description: >-
+          The protocol the device uses. See the documentation's protocol
+          reference for valid values and the parameters each one needs.
+      model:
+        name: Model
+        description: >-
+          Device type for protocols that ship several types on one protocol
+          (for example codeswitch vs. selflearning-switch vs.
+          selflearning-dimmer). Omit for protocols that do not use a model.
+      house:
+        name: House
+        description: >-
+          House / group identifier. Accepted values depend on the protocol
+          (a letter A-P, a large number, or dip-switch positions).
+      unit:
+        name: Unit
+        description: Unit identifier, usually 1-16, combined with the house.
+      code:
+        name: Code
+        description: >-
+          A string of ones and zeroes for dip-switch based protocols such as
+          fuhaote and sartano.
+      fade:
+        name: Fade
+        description: >-
+          "true" or "false"; whether a dimmer fades smoothly or switches
+          instantly. Used by the IKEA protocol.
+      system:
+        name: System
+        description: >-
+          System / group number (1-16) for the IKEA protocol. Added in 3.0.0.
+      units:
+        name: Units
+        description: >-
+          Comma-separated list of unit numbers (each 1-10) for the IKEA
+          protocol, for example "1,2,3". Added in 3.0.0.

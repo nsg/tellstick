@@ -1,20 +1,37 @@
 <div align="center">
   <img src="tellstick/logo.png" alt="TellStick" width="250">
-  <p>Home Assistant add-on repository for the discontinued TellStick add-on.</p>
+  <p>Actively-maintained Home Assistant add-on for TellStick and TellStick Duo.</p>
 </div>
 
 ## About
 
-This repository preserves the official **TellStick** add-on (v2.2.0), which
-was deprecated and removed from
+This is a fork of the official **TellStick** add-on, which was deprecated and
+removed from
 [home-assistant/addons](https://github.com/home-assistant/addons) in
-[#4250](https://github.com/home-assistant/addons/pull/4250). The files are the
-last published state of the add-on
-([permalink](https://github.com/home-assistant/addons/tree/60abe1c/tellstick)),
-with two changes: images are built by this repository's CI and published to
-`ghcr.io/nsg/amd64-addon-tellstick` instead of relying on the official
-prebuilt images (which will eventually be deleted), and only amd64 is
-supported.
+[#4250](https://github.com/home-assistant/addons/pull/4250). The fork started as
+a preservation of the last published state
+([permalink](https://github.com/home-assistant/addons/tree/60abe1c/tellstick))
+and is now developed again.
+
+Version **3.0.0** is the first real fork release. Its headline feature is a
+**web UI**, opened from the TellStick panel in the Home Assistant sidebar, for
+adding and controlling 433 MHz devices — including a "listen" mode that captures
+a remote button press and turns it into a device, replacing the old
+hand-written configuration workflow. Versioning continues from upstream 2.2.0.
+
+Images are built by this repository's CI and published to
+`ghcr.io/nsg/amd64-addon-tellstick`; only amd64 is supported.
+
+## Features
+
+- Web UI (Home Assistant Ingress) to add, control, edit and delete devices.
+- **Listen mode** — capture RF signals from a TellStick Duo and pair devices by
+  pressing their remote.
+- **Guided manual add** with a built-in protocol/parameter reference.
+- **Learn** button for self-learning receivers.
+- Live apply without an add-on restart, persisted back to the add-on options.
+- IKEA protocol support via the new `system` / `units` parameters.
+- Backward compatible with existing YAML configuration and stdin service calls.
 
 ## Add-ons
 
