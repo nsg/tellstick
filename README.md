@@ -6,9 +6,9 @@ add-on (v2.2.0), which was deprecated and removed from
 [#4250](https://github.com/home-assistant/addons/pull/4250). The files here
 are the last published state of the add-on
 ([permalink](https://github.com/home-assistant/addons/tree/60abe1c/tellstick)),
-with one change: the `image:` reference to the official prebuilt Docker images
-was removed, so the Supervisor builds the add-on locally from the Dockerfile.
-This keeps it working even after the official images are deleted.
+with two changes: images are built by this repository's CI and published to
+`ghcr.io/nsg/amd64-addon-tellstick` instead of relying on the official prebuilt
+images (which will eventually be deleted), and only amd64 is supported.
 
 ## Add-ons
 
@@ -27,13 +27,22 @@ This keeps it working even after the official images are deleted.
 2. In Home Assistant go to **Settings → Add-ons → Add-on Store**, open the
    **⋮** menu (top right) → **Repositories**, and add the repository URL.
 
-3. The TellStick add-on appears in the store. Installing it compiles
-   `telldus-core` on your machine, so the first install takes several minutes
-   (especially on a Raspberry Pi).
+3. The TellStick add-on appears in the store and installs the prebuilt image
+   from GHCR.
 
-Alternatively, if you have the Samba or SSH add-on, you can copy just the
-`tellstick/` directory into the `/addons` folder of your installation and it
-will show up under **Local add-ons** — no git hosting needed.
+## CI
+
+Pushes to `main` that touch `tellstick/` trigger
+[a workflow](.github/workflows/build.yml) that builds the amd64 image and
+pushes it to `ghcr.io/nsg/amd64-addon-tellstick`, tagged with the version
+from `tellstick/config.yaml` (the tag the Supervisor pulls) and `latest`.
+Pull requests build the image without pushing.
+
+After the first CI run, make the package public (GitHub → your profile →
+Packages → `amd64-addon-tellstick` → Package settings → Change visibility),
+otherwise the Supervisor cannot pull it. To release a change, bump `version`
+in `tellstick/config.yaml` — the Supervisor only pulls a new image when the
+version changes.
 
 ## Caveats
 

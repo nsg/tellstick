@@ -5,11 +5,8 @@ name: TellStick
 description: TellStick and TellStick Duo service
 url: https://github.com/home-assistant/addons/tree/60abe1c/tellstick
 arch:
-  - armhf
-  - armv7
-  - aarch64
   - amd64
-  - i386
+image: ghcr.io/nsg/{arch}-addon-tellstick
 options:
   devices:
     - house: A
