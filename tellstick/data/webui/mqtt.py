@@ -20,7 +20,6 @@ DISCOVERY_PREFIX = "homeassistant"
 BRIDGE_STATE_TOPIC = "tellstick/bridge/state"
 ORIGIN = {
     "name": "tellstick-addon",
-    "sw_version": "3.1.0",
     "support_url": "https://github.com/nsg/tellstick",
 }
 
@@ -56,10 +55,13 @@ def _device_model_str(device):
 class MqttBridge(object):
     """Bridges the telldus backend and an MQTT broker for HA discovery."""
 
-    def __init__(self, backend, supervisor, version="3.1.0"):
+    def __init__(self, backend, supervisor, version=None):
         self.backend = backend
         self.supervisor = supervisor
         self.version = version
+        self.origin = dict(ORIGIN)
+        if version:
+            self.origin["sw_version"] = version
         self._paho = None
         self._client = None
         self._connected = False
@@ -310,7 +312,9 @@ class MqttBridge(object):
         dev_id = device["id"]
         component = _device_component(device)
         base = {
-            "name": device.get("name") or ("Device %s" % dev_id),
+            # The entity is the device's main (only) feature: a null name makes
+            # it take the device name instead of "<device> <device>".
+            "name": None,
             "unique_id": "tellstick_%s" % dev_id,
             "state_topic": self._state_topic(dev_id),
             "command_topic": self._command_topic(dev_id),
@@ -321,7 +325,7 @@ class MqttBridge(object):
                 "manufacturer": "Telldus",
                 "model": _device_model_str(device),
             },
-            "origin": ORIGIN,
+            "origin": self.origin,
         }
         if component == "light":
             base["schema"] = "json"
@@ -376,7 +380,7 @@ class MqttBridge(object):
             if kind not in data:
                 continue
             config = {
-                "name": kind,
+                "name": kind.capitalize(),
                 "unique_id": "tellstick_sensor_%s_%s" % (base_id, kind),
                 "device_class": device_class,
                 "state_class": "measurement",
@@ -385,7 +389,7 @@ class MqttBridge(object):
                 "state_topic": state_topic,
                 "availability_topic": BRIDGE_STATE_TOPIC,
                 "device": device_block,
-                "origin": ORIGIN,
+                "origin": self.origin,
             }
             topic = "%s/sensor/tellstick/%s_%s/config" % (
                 DISCOVERY_PREFIX, base_id, kind)

@@ -19,7 +19,7 @@ import telldus
 from supervisor import Supervisor
 from mqtt import MqttBridge
 
-VERSION = "3.1.0"
+VERSION = "3.1.1"
 PORT = int(os.environ.get("PORT", "8099"))
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
