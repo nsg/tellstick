@@ -406,22 +406,31 @@ function maybePromptLearn(device) {
 }
 
 /* ---------- Listen mode (from api/events) ---------- */
-const listenSeen = new Map();   // signature -> {event, count, node}
+const RECENT_WINDOW = 120;      // seconds; signals last seen within this go in "Recent"
+// signature -> {event, count, firstSeen, lastSeen} (timestamps are epoch seconds)
+const listenSeen = new Map();
 
 function eventSig(ev) {
   return [ev.protocol, ev.model, ev.house, ev.unit, ev.code].map(x => x ?? '').join('|');
 }
 
+// Fold an event into the listen model. The DOM is (re)built by renderListen().
 function addListenRow(ev) {
   if (!ev.protocol) return;   // need at least a protocol to prefill
   const sig = eventSig(ev);
+  const ts = ev.ts || Math.floor(Date.now() / 1000);
   const seen = listenSeen.get(sig);
   if (seen) {
     seen.count += (ev.count || 1);
-    $('.badge', seen.node).textContent = `×${seen.count}`;
+    seen.event = ev;
+    seen.lastSeen = Math.max(seen.lastSeen, ts);
     return;
   }
-  $('#listen-empty').hidden = true;
+  listenSeen.set(sig, { event: ev, count: ev.count || 1, firstSeen: ts, lastSeen: ts });
+}
+
+function listenRowNode(entry) {
+  const ev = entry.event;
   const bits = [];
   if (ev.house != null) bits.push(`house ${ev.house}`);
   if (ev.unit != null) bits.push(`unit ${ev.unit}`);
@@ -429,15 +438,33 @@ function addListenRow(ev) {
   if (ev.method) bits.push(ev.method);
 
   const title = [ev.protocol, ev.model].filter(Boolean).join(' / ');
-  const row = el('button', { class: 'listen-row', type: 'button',
+  const clock = new Date(entry.lastSeen * 1000).toLocaleTimeString();
+  return el('button', { class: 'listen-row', type: 'button',
     onclick: () => prefillFromEvent(ev) },
     el('div', {},
       el('div', { text: title }),
-      el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' })),
-    el('span', { class: 'badge', text: `×${ev.count || 1}` }));
+      el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' }),
+      el('div', { class: 'lseen', text: `${timeAgo(entry.lastSeen)} · ${clock}` })),
+    el('span', { class: 'badge', text: `×${entry.count}` }));
+}
 
-  listenSeen.set(sig, { count: ev.count || 1, node: row });
-  $('#listen-list').prepend(row);
+// Rebuild the listen list: newest-first, grouped into Recent / Older.
+function renderListen() {
+  const list = $('#listen-list');
+  list.textContent = '';
+  const entries = Array.from(listenSeen.values()).sort((a, b) => b.lastSeen - a.lastSeen);
+  $('#listen-empty').hidden = entries.length > 0;
+
+  const now = Math.floor(Date.now() / 1000);
+  const groups = [
+    { label: 'Recent', rows: entries.filter(e => now - e.lastSeen <= RECENT_WINDOW) },
+    { label: 'Older',  rows: entries.filter(e => now - e.lastSeen > RECENT_WINDOW) },
+  ];
+  for (const g of groups) {
+    if (!g.rows.length) continue;
+    list.append(el('div', { class: 'listen-group', text: g.label }));
+    for (const entry of g.rows) list.append(listenRowNode(entry));
+  }
 }
 
 function prefillFromEvent(ev) {
@@ -478,6 +505,7 @@ function renderEvents(events) {
     addListenRow(ev);
   }
   while (feed.children.length > feedMax) feed.lastChild.remove();
+  renderListen();
 }
 
 async function loadEvents() {
@@ -528,3 +556,4 @@ setInterval(loadDevices, 2000);
 setInterval(loadEvents, 2000);
 setInterval(loadSensors, 5000);
 setInterval(loadStatus, 10000);
+setInterval(renderListen, 5000);   // keep ages + Recent/Older grouping live
