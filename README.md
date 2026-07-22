@@ -13,11 +13,13 @@ a preservation of the last published state
 ([permalink](https://github.com/home-assistant/addons/tree/60abe1c/tellstick))
 and is now developed again.
 
-Version **3.0.0** is the first real fork release. Its headline feature is a
-**web UI**, opened from the TellStick panel in the Home Assistant sidebar, for
-adding and controlling 433 MHz devices — including a "listen" mode that captures
-a remote button press and turns it into a device, replacing the old
-hand-written configuration workflow. Versioning continues from upstream 2.2.0.
+Version **3.0.0** introduced a **web UI**, opened from the TellStick panel in
+the Home Assistant sidebar, for adding and controlling 433 MHz devices —
+including a "listen" mode that captures a remote button press and turns it into a
+device, replacing the old hand-written configuration workflow. Version **3.1.0**
+adds **MQTT integration**: devices you add, edit or remove in the web UI appear,
+update and disappear in Home Assistant instantly via MQTT discovery. Versioning
+continues from upstream 2.2.0.
 
 Images are built by this repository's CI and published to
 `ghcr.io/nsg/amd64-addon-tellstick`; only amd64 is supported.
@@ -25,13 +27,22 @@ Images are built by this repository's CI and published to
 ## Features
 
 - Web UI (Home Assistant Ingress) to add, control, edit and delete devices.
+- **Instant Home Assistant integration over MQTT** — devices appear, update and
+  disappear in Home Assistant immediately via MQTT discovery, with no
+  `configuration.yaml` editing. Dimmers become `light` entities with brightness,
+  switches become `switch` entities, and temperature/humidity sensors are
+  auto-discovered.
 - **Listen mode** — capture RF signals from a TellStick Duo and pair devices by
-  pressing their remote.
+  pressing their remote. State stays in sync when devices are controlled from
+  physical RF remotes.
 - **Guided manual add** with a built-in protocol/parameter reference.
 - **Learn** button for self-learning receivers.
 - Live apply without an add-on restart, persisted back to the add-on options.
 - IKEA protocol support via the new `system` / `units` parameters.
-- Backward compatible with existing YAML configuration and stdin service calls.
+
+> Requires the **Mosquitto broker** add-on and the **MQTT integration**; broker
+> credentials are fetched automatically from the Supervisor. See the
+> [documentation](./tellstick/DOCS.md) for setup and migration from 2.2.0/3.0.0.
 
 ## Add-ons
 

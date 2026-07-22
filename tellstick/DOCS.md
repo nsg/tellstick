@@ -4,8 +4,12 @@ Control 433 MHz TellStick and TellStick Duo devices from Home Assistant.
 
 Starting with **3.0.0** the add-on ships a web UI (opened from the sidebar
 through Home Assistant Ingress) for adding, controlling and pairing devices
-without hand-writing configuration. The YAML configuration and the stdin
-service calls from earlier versions are still supported.
+without hand-writing configuration. Since **3.1.0** the add-on integrates with
+Home Assistant exclusively over **MQTT**: devices you add, edit or remove in the
+web UI appear, update and disappear in Home Assistant immediately via MQTT
+discovery. The legacy `tellstick:` `configuration.yaml` integration and the
+stdin service-call interface have been **removed** — see
+[Migrating to 3.1.0](#migrating-to-310).
 
 ## Installation
 
@@ -220,8 +224,9 @@ documentation. The web UI's manual-add form is driven by the same data.
 ### Sensor protocols
 
 These are receive-only and are detected automatically — there is nothing to
-configure. Their readings appear in the **Events & sensors** section and, once
-integrated, as Home Assistant sensors.
+configure. Their readings appear in the **Events & sensors** section, and each
+sensor is auto-discovered as a Home Assistant sensor over MQTT the first time it
+is heard (see [Home Assistant integration](#home-assistant-integration)).
 
 | Protocol | Models |
 |----------|--------|
@@ -232,58 +237,88 @@ integrated, as Home Assistant sensors.
 
 ## Home Assistant integration
 
-The add-on runs the TellStick daemon; to expose its switches, lights and sensors
-as Home Assistant entities you add the `tellstick` integration to your
-`configuration.yaml`, pointing it at the add-on:
+Since **3.1.0** the add-on integrates with Home Assistant over **MQTT** using
+[MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery).
+This is the only integration path — the add-on publishes each device to the
+broker and Home Assistant creates the matching entity automatically. You do not
+edit `configuration.yaml` and you do not enter any MQTT connection details.
 
-```yaml
-# Example configuration.yaml entry
-tellstick:
-  host: core-tellstick
-  port: [50800, 50801]
-```
+### Prerequisites
 
-`port` must be the pair `[50800, 50801]` when connecting to the add-on with
-`host`.
+Two things must be in place for entities to appear:
 
-> **Status of the `tellstick` integration.** The core `tellstick` integration is
-> a **legacy** integration in Home Assistant. As of the 2026 releases it is still
-> shipped and functional, but it receives no active development and could be
-> removed in a future release. This add-on's web UI does not depend on the
-> integration — you can add and control devices from the sidebar panel
-> regardless — but the integration is what surfaces devices as Home Assistant
-> entities for automations and dashboards.
+1. **An MQTT broker.** The easiest option is the official
+   [**Mosquitto broker**](https://github.com/home-assistant/addons/tree/master/mosquitto)
+   add-on — install and start it.
+2. **The MQTT integration.** Add the
+   [**MQTT integration**](https://www.home-assistant.io/integrations/mqtt/) in
+   **Settings → Devices & services** (Home Assistant usually discovers Mosquitto
+   and offers it automatically).
 
-For the current details, see the Home Assistant documentation:
-<https://www.home-assistant.io/integrations/tellstick/>
+The TellStick add-on fetches the broker credentials automatically from the
+Supervisor, so there is **no MQTT configuration to fill in** on the add-on side.
+If no broker is reachable the add-on still runs — you can add, pair and control
+devices from the web UI — but the web UI shows a warning banner and no entities
+appear in Home Assistant until a broker is available.
 
-## Service calls (stdin interface)
+### How discovery works
 
-The web UI is the primary way to control and pair devices, but the original
-`hassio.addon_stdin` service interface is still supported and can be handy for
-automations and scripts.
+- When you **add** or **edit** a device in the web UI, the add-on publishes a
+  retained discovery message and the entity appears (or updates) in Home
+  Assistant immediately.
+- When you **delete** a device, the add-on clears the discovery message and Home
+  Assistant removes the entity and its device.
+- On add-on start every configured device is published, so the full set is kept
+  in sync.
 
-To teach a self-learning device from an automation or Developer Tools, call:
+### Entity types
 
-- Service: `hassio.addon_stdin`
-- Service data:
-  `{"addon":"core_tellstick","input":{"function":"learn","device":"1"}}`
+| Device | Home Assistant entity |
+|--------|-----------------------|
+| Dimmer (`selflearning-dimmer`, `ikea`, …) | `light` — supports on/off and **brightness** (0–255) |
+| Switch (everything else that turns on/off) | `switch` |
+| 433 MHz temperature / humidity sensor | `sensor` — **auto-discovered** the first time the sensor is heard |
 
-Replace `1` with the device ID from your configuration.
+Each device becomes one Home Assistant device (manufacturer *Telldus*, model
+`<protocol>/<model>`) so it groups cleanly in the UI.
 
-You can also list devices and sensors and read the result in the add-on log:
-`{"addon":"core_tellstick","input":{"function":"list-sensors"}}`
+### State stays in sync
 
-### Supported service commands
+The add-on publishes device state back to Home Assistant, so the entity always
+reflects reality:
 
-- `"function":"list"` — list configured devices (name and id) and all discovered
-  sensors.
-- `"function":"list-sensors"` — list discovered sensors only.
-- `"function":"list-devices"` — list devices/sensors in `key=value` format (tab
-  separated, one per line, no headers).
-- `"function":"on","device":"x"` — turn on device `x` (a device id or name).
-- `"function":"off","device":"x"` — turn off device `x` (a device id or name).
-- `"function":"learn","device":"x"` — pair a self-learning device `x`.
+- Controlling a device from Home Assistant (or the web UI) updates its state.
+- Controlling a device from a **physical RF remote** — a wall switch or the
+  original handset — is picked up by a TellStick Duo and the entity's state is
+  updated to match.
+
+## Migrating to 3.1.0
+
+3.1.0 changes how the add-on talks to Home Assistant. Your **device list in the
+add-on Configuration carries over unchanged** — you do not need to re-add
+devices. What changes is the integration path.
+
+### From 2.2.0 or 3.0.0
+
+1. **Set up MQTT.** Install and start the **Mosquitto broker** add-on and add
+   the **MQTT integration**, as described under
+   [Prerequisites](#prerequisites) above. This is now required for devices to
+   show up in Home Assistant.
+2. **Remove the legacy integration.** Delete the `tellstick:` block from your
+   `configuration.yaml` (the one pointing at `host: core-tellstick` /
+   `port: [50800, 50801]`). It no longer works — the add-on no longer exposes
+   those TCP ports.
+3. **Repoint automations and dashboards.** Entities now arrive via MQTT
+   discovery with **new entity IDs** (for example `light.*` / `switch.*` created
+   by the MQTT integration). Any automations, scripts or dashboard cards that
+   referenced the old `tellstick`-integration entity IDs must be updated to the
+   new IDs.
+
+> The stdin service-call interface (`hassio.addon_stdin` with
+> `{"function": …}`) has also been **removed**. Automations that turned devices
+> on/off or ran `learn` through `hassio.addon_stdin` must instead control the
+> MQTT `light`/`switch` entities (and pair devices with the **Learn** button in
+> the web UI).
 
 ## Support
 
