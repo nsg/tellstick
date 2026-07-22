@@ -174,7 +174,7 @@ function renderDevices(devices) {
   for (const d of devices) {
     const m = d.methods || {};
     const st = d.state || {};
-    const meta = [d.protocol, d.model].filter(Boolean).join(' / ') +
+    const meta = `#${d.id} · ` + [d.protocol, d.model].filter(Boolean).join(' / ') +
       (paramSummary(d) ? ' — ' + paramSummary(d) : '');
 
     const actions = el('div', { class: 'card-actions' });
@@ -289,7 +289,7 @@ function openForm(prefill = {}) {
   $('#learn-prompt').hidden = true;
   $('#f-id').value = prefill.id || '';
   $('#f-name').value = prefill.name || '';
-  $('#form-title').textContent = prefill.id ? 'Edit device' : 'New device';
+  $('#form-title').textContent = prefill.id ? `Edit device #${prefill.id}` : 'New device';
   $('#f-submit').textContent = prefill.id ? 'Save changes' : 'Add device';
 
   const proto = prefill.protocol && MATRIX[prefill.protocol] ? prefill.protocol : '';
