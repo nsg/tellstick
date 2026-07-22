@@ -1,5 +1,42 @@
 # Changelog
 
+## 3.1.0
+
+Home Assistant integration is now **MQTT-only**. Devices added, edited or
+removed in the web UI appear, update and disappear in Home Assistant
+**immediately** via MQTT discovery.
+
+**MQTT integration (new)**
+
+- Devices are published to Home Assistant over
+  [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery):
+  add/edit/delete in the web UI is reflected in Home Assistant right away, and
+  every configured device is (re)published on add-on start.
+- **Dimmers become `light` entities** with brightness (0–255); **switches become
+  `switch` entities**.
+- **Temperature / humidity sensors are auto-discovered** the first time they are
+  heard.
+- **State stays in sync** with the physical world: controlling a device from a
+  wall switch or handset RF remote updates the Home Assistant entity to match.
+- Requires the **Mosquitto broker** add-on and the **MQTT integration**. Broker
+  credentials are fetched automatically from the Supervisor — there is no MQTT
+  configuration to fill in. The add-on still runs without a broker (the web UI
+  shows a warning); entities appear once a broker is available.
+
+**Breaking changes**
+
+- **Removed the legacy `tellstick:` `configuration.yaml` integration** (the
+  socat TCP exposure on ports `50800`/`50801`). Delete the `tellstick:` block
+  from your `configuration.yaml`.
+- **Removed the stdin service-call interface** (`hassio.addon_stdin` with
+  `{"function": …}`, e.g. `on`/`off`/`learn`/`list`). Control devices through
+  their MQTT entities and pair with the **Learn** button in the web UI instead.
+- **Entity IDs change.** Entities now arrive via MQTT discovery with new IDs, so
+  automations, scripts and dashboards that referenced the old
+  `tellstick`-integration entities must be repointed. Your device list in the
+  add-on Configuration carries over unchanged. See the add-on documentation for
+  migration steps.
+
 ## 3.0.0
 
 First release of the actively-maintained fork
