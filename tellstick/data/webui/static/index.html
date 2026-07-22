@@ -4,46 +4,54 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%2303a9f4'/><circle cx='8' cy='5' r='2' fill='%23fff'/><rect x='6' y='8' width='4' height='5' rx='1' fill='%23fff'/></svg>">
 <link rel="stylesheet" href="style.css">
 
-<div id="banner" class="banner" hidden></div>
-<div id="mqtt-banner" class="banner" hidden></div>
-
-<header class="topbar">
-  <h1>TellStick</h1>
-  <span id="status" class="status"></span>
+<header class="app-bar">
+  <div class="app-bar-top">
+    <svg class="app-logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7V3h-2v4h-4V3H8v4c-1 0-2 1-2 2v5.5L9.5 18v3h5v-3l3.5-3.5V9c0-1-1-2-2-2z"/></svg>
+    <h1>TellStick</h1>
+    <span id="status" class="app-status"></span>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="devices" aria-selected="true">Devices</button>
+    <button class="tab" role="tab" data-tab="add">Add device</button>
+    <button class="tab" role="tab" data-tab="events">Events &amp; sensors</button>
+  </nav>
 </header>
 
-<nav class="tabs">
-  <button class="tab" data-tab="devices" aria-selected="true">Devices</button>
-  <button class="tab" data-tab="add">Add device</button>
-  <button class="tab" data-tab="events">Events &amp; sensors</button>
-</nav>
-
 <main>
+  <div id="banner" class="alert alert-warning" hidden></div>
+  <div id="mqtt-banner" class="alert alert-warning" hidden></div>
+
   <!-- Devices -->
-  <section id="tab-devices" class="panel">
+  <section id="tab-devices" class="panel" role="tabpanel">
     <div id="devices" class="cards"></div>
-    <p id="devices-empty" class="empty" hidden>No devices yet. Use the “Add device” tab.</p>
+    <div id="devices-empty" class="empty-state" hidden>
+      <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7V3h-2v4h-4V3H8v4c-1 0-2 1-2 2v5.5L9.5 18v3h5v-3l3.5-3.5V9c0-1-1-2-2-2z"/></svg>
+      <p>No devices yet</p>
+      <span>Use the Add device tab to pair a remote or wall switch.</span>
+    </div>
   </section>
 
   <!-- Add device -->
-  <section id="tab-add" class="panel" hidden>
-    <div class="modeswitch">
+  <section id="tab-add" class="panel" role="tabpanel" hidden>
+    <div class="modeswitch" role="tablist" aria-label="Add mode">
       <button class="mode" data-mode="listen" aria-selected="true">Listen</button>
       <button class="mode" data-mode="manual">Manual</button>
     </div>
 
     <!-- Listen mode -->
     <div id="mode-listen" class="mode-body">
-      <p class="hint">
-        Press a button on the remote you want to pair, or the physical
-        transmitter for the wall switch. Received signals appear below —
-        click one to pre-fill the form.
-      </p>
-      <div class="listen-head">
-        <span class="live-dot"></span> Listening…
+      <div class="ha-card listen-card">
+        <p class="hint">
+          Press a button on the remote you want to pair, or the physical
+          transmitter for the wall switch. Received signals appear below —
+          click one to pre-fill the form.
+        </p>
+        <div class="listen-head">
+          <span class="live-dot"></span> Listening for signals
+        </div>
+        <div id="listen-list" class="listen-list"></div>
+        <p id="listen-empty" class="empty-inline">Waiting for a signal…</p>
       </div>
-      <div id="listen-list" class="listen-list"></div>
-      <p id="listen-empty" class="empty">Waiting for a signal…</p>
     </div>
 
     <!-- Manual mode -->
@@ -53,54 +61,58 @@
     </div>
 
     <!-- Shared add/edit form (populated by both modes) -->
-    <form id="dev-form" class="dev-form" hidden>
+    <form id="dev-form" class="ha-card dev-form" hidden>
       <h2 id="form-title">New device</h2>
       <input type="hidden" id="f-id">
 
-      <label>Name
+      <label class="field">Name
         <input type="text" id="f-name" required placeholder="Living room lamp">
       </label>
 
-      <label>Protocol
+      <label class="field">Protocol
         <select id="f-protocol" required></select>
       </label>
 
-      <label id="f-model-wrap">Model
+      <label class="field" id="f-model-wrap">Model
         <select id="f-model"></select>
       </label>
 
       <div id="f-fields" class="fields"></div>
 
       <div class="form-actions">
-        <button type="submit" class="primary" id="f-submit">Add device</button>
-        <button type="button" class="ghost" id="f-cancel">Cancel</button>
+        <button type="submit" class="btn btn-filled" id="f-submit">Add device</button>
+        <button type="button" class="btn btn-text" id="f-cancel">Cancel</button>
       </div>
     </form>
 
     <!-- Learn prompt shown after adding a self-learning device -->
-    <div id="learn-prompt" class="learn-prompt" hidden>
+    <div id="learn-prompt" class="ha-card learn-prompt" hidden>
       <p><strong>Almost done.</strong> Put the receiver in learn mode
         (usually hold its button until it blinks), then press Learn to
         pair it with this controller.</p>
       <div class="form-actions">
-        <button type="button" class="primary" id="learn-btn">Learn</button>
-        <button type="button" class="ghost" id="learn-done">Done</button>
+        <button type="button" class="btn btn-filled" id="learn-btn">Learn</button>
+        <button type="button" class="btn btn-text" id="learn-done">Done</button>
       </div>
     </div>
   </section>
 
   <!-- Events & sensors -->
-  <section id="tab-events" class="panel" hidden>
-    <h2>Sensors</h2>
-    <table class="sensors">
-      <thead><tr><th>Protocol / model</th><th>ID</th><th>Temp</th><th>Humidity</th><th>Updated</th></tr></thead>
-      <tbody id="sensor-rows"></tbody>
-    </table>
-    <p id="sensors-empty" class="empty">No sensor readings yet.</p>
+  <section id="tab-events" class="panel" role="tabpanel" hidden>
+    <h2 class="section-title">Sensors</h2>
+    <div class="ha-card table-card">
+      <table class="data-table sensors">
+        <thead><tr><th>Protocol / model</th><th>ID</th><th>Temp</th><th>Humidity</th><th>Updated</th></tr></thead>
+        <tbody id="sensor-rows"></tbody>
+      </table>
+      <p id="sensors-empty" class="empty-inline">No sensor readings yet.</p>
+    </div>
 
-    <h2>Raw event feed</h2>
-    <div id="event-feed" class="event-feed"></div>
-    <p id="events-empty" class="empty">No events yet.</p>
+    <h2 class="section-title">Raw event feed</h2>
+    <div class="ha-card feed-card">
+      <div id="event-feed" class="event-feed"></div>
+      <p id="events-empty" class="empty-inline">No events yet.</p>
+    </div>
   </section>
 </main>
 
