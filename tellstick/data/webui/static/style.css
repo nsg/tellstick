@@ -186,6 +186,17 @@ button { font-family: inherit; }
 .sensors th, .sensors td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
 .sensors th { color: var(--muted); font-weight: 500; font-size: 12px; }
 
+/* Sensor "Add to HA" column */
+.sha { vertical-align: top; white-space: nowrap; }
+.sha .sname { font-weight: 500; margin-bottom: 4px; }
+.sha-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.sensor-nameform { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.sensor-name-input {
+  padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--text); font-size: 13px; min-width: 140px;
+}
+.sensor-name-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+
 /* Event feed */
 .event-feed { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; max-height: 320px; overflow-y: auto; }
 .event-row { padding: 5px 8px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; flex-wrap: wrap; }

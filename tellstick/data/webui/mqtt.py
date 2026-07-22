@@ -73,11 +73,11 @@ def device_entity_id(device):
     return "%s.%s" % (component, slug)
 
 
-def sensor_entity_id(protocol, sensor_id, kind):
-    """Deterministic HA entity id a sensor reading gets at first discovery."""
-    base = "%s_%s_%s" % (protocol, sensor_id, kind)
-    return "sensor.%s" % slugify(
-        base, fallback="tellstick_sensor_%s_%s" % (sensor_id, kind))
+def sensor_entity_id(name, kind):
+    """Deterministic HA entity id a registered sensor reading gets, from its
+    user-chosen name: ``sensor.<slugify(name)>_<kind>``."""
+    slug = slugify(name, fallback="tellstick_sensor")
+    return "sensor.%s_%s" % (slug, kind)
 
 
 def _as_number(value):
@@ -101,9 +101,10 @@ def _device_model_str(device):
 class MqttBridge(object):
     """Bridges the telldus backend and an MQTT broker for HA discovery."""
 
-    def __init__(self, backend, supervisor, version=None):
+    def __init__(self, backend, supervisor, registry, version=None):
         self.backend = backend
         self.supervisor = supervisor
+        self.registry = registry
         self.version = version
         self.origin = dict(ORIGIN)
         if version:
@@ -325,7 +326,10 @@ class MqttBridge(object):
     def _on_sensor_event(self, protocol, model, sensor_id, data):
         if not self._connected:
             return
-        self._publish_sensor(protocol, sensor_id, data)
+        # Only registered ("added to HA") sensors are published.
+        entry = self.registry.get(protocol, model, sensor_id)
+        if entry is not None:
+            self._publish_sensor(entry, data)
 
     # -- publishing helpers ------------------------------------------------
 
@@ -413,12 +417,28 @@ class MqttBridge(object):
 
     # -- sensor discovery / state ------------------------------------------
 
-    def _publish_sensor(self, protocol, sensor_id, data):
-        base_id = "%s_%s" % (protocol, sensor_id)
-        state_topic = "tellstick/sensor/%s/state" % base_id
+    @staticmethod
+    def _sensor_base_id(entry):
+        return "%s_%s" % (entry["protocol"], entry["sensor_id"])
+
+    @staticmethod
+    def _sensor_state_topic(base_id):
+        return "tellstick/sensor/%s/state" % base_id
+
+    @staticmethod
+    def _sensor_config_topic(base_id, kind):
+        return "%s/sensor/tellstick/%s_%s/config" % (
+            DISCOVERY_PREFIX, base_id, kind)
+
+    def _publish_sensor(self, entry, data):
+        """Publish discovery (for each reading kind present) + state for one
+        registered sensor. ``entry`` is a registry dict with the user name."""
+        base_id = self._sensor_base_id(entry)
+        name = entry["name"]
+        state_topic = self._sensor_state_topic(base_id)
         device_block = {
             "identifiers": ["tellstick_sensor_%s" % base_id],
-            "name": "%s sensor %s" % (protocol, sensor_id),
+            "name": name,
             "manufacturer": "Telldus",
         }
         specs = (
@@ -430,8 +450,10 @@ class MqttBridge(object):
                 continue
             config = {
                 "name": kind.capitalize(),
+                # unique_id stays keyed on protocol/sensor_id so renaming the
+                # HA device does not spawn new entities.
                 "unique_id": "tellstick_sensor_%s_%s" % (base_id, kind),
-                "default_entity_id": sensor_entity_id(protocol, sensor_id, kind),
+                "default_entity_id": sensor_entity_id(name, kind),
                 "device_class": device_class,
                 "state_class": "measurement",
                 "unit_of_measurement": unit,
@@ -441,16 +463,14 @@ class MqttBridge(object):
                 "device": device_block,
                 "origin": self.origin,
             }
-            topic = "%s/sensor/tellstick/%s_%s/config" % (
-                DISCOVERY_PREFIX, base_id, kind)
-            self._publish(topic, config)
+            self._publish(self._sensor_config_topic(base_id, kind), config)
         self._publish(state_topic,
                       {k: _as_number(v) for k, v in data.items()})
 
     # -- full sync ---------------------------------------------------------
 
     def publish_all(self):
-        """Publish discovery + state for every device and known sensor."""
+        """Publish discovery + state for every device and registered sensor."""
         try:
             devices = self.backend.list_devices()
         except Exception as exc:  # noqa: BLE001
@@ -459,14 +479,22 @@ class MqttBridge(object):
         for device in devices:
             self.publish_device_discovery(device)
             self._publish_state(device)
+        # Only sensors the user added to HA are published; look up each one's
+        # latest reading (empty when nothing has been heard since restart).
         try:
-            sensors = self.backend.get_sensors()
+            seen = self.backend.get_sensors()
         except Exception:
-            sensors = []
-        for sensor in sensors:
-            self._publish_sensor(
-                sensor.get("protocol"), sensor.get("sensor_id"),
-                sensor.get("data") or {})
+            seen = []
+        latest = {}
+        for sensor in seen:
+            key = self.registry.key(
+                sensor.get("protocol"), sensor.get("model"),
+                sensor.get("sensor_id"))
+            latest[key] = sensor.get("data") or {}
+        for entry in self.registry.list():
+            key = self.registry.key(
+                entry["protocol"], entry.get("model"), entry["sensor_id"])
+            self._publish_sensor(entry, latest.get(key) or {})
 
     # -- CRUD hooks (called from app.py) -----------------------------------
 
@@ -498,3 +526,26 @@ class MqttBridge(object):
         self._publish(self._config_topic(component, device["id"]), "")
         # Clear the retained state topic too.
         self._publish(self._state_topic(device["id"]), "")
+
+    # -- sensor CRUD hooks (called from app.py) ----------------------------
+
+    def sensor_added(self, entry, data):
+        """Publish discovery + latest known state for a just-added sensor."""
+        if not self._connected:
+            return
+        self._publish_sensor(entry, data or {})
+
+    def sensor_updated(self, entry, data):
+        """Republish discovery (renamed sensor) with the latest known state."""
+        if not self._connected:
+            return
+        self._publish_sensor(entry, data or {})
+
+    def sensor_removed(self, entry):
+        if not self._connected:
+            return
+        base_id = self._sensor_base_id(entry)
+        # Empty retained payloads remove both possible entities + the device.
+        for kind in ("temperature", "humidity"):
+            self._publish(self._sensor_config_topic(base_id, kind), "")
+        self._publish(self._sensor_state_topic(base_id), "")

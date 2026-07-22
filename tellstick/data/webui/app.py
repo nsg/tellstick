@@ -54,23 +54,98 @@ def _with_entity_id(device):
     return dict(device, entity_id=device_entity_id(device))
 
 
-def _with_sensor_entity_ids(sensor):
-    """Return the sensor dict plus per-reading HA entity ids."""
-    data = sensor.get("data") or {}
-    entity_ids = {
-        kind: sensor_entity_id(
-            sensor.get("protocol"), sensor.get("sensor_id"), kind)
-        for kind in _SENSOR_KINDS if kind in data
-    }
-    return dict(sensor, entity_ids=entity_ids)
+def _sensor_view(sensor, entry):
+    """Merge a seen-sensor snapshot with its registry entry (or None).
+
+    Adds ``added`` and, when the sensor has been added to HA, the user-chosen
+    ``name`` and per-reading, name-based ``entity_ids``.
+    """
+    view = dict(sensor)
+    view["added"] = entry is not None
+    if entry is not None:
+        name = entry["name"]
+        view["name"] = name
+        data = sensor.get("data") or {}
+        view["entity_ids"] = {
+            kind: sensor_entity_id(name, kind)
+            for kind in _SENSOR_KINDS if kind in data
+        }
+    return view
+
+
+class SensorRegistry(object):
+    """Sensors the user has explicitly added to Home Assistant.
+
+    Keyed by (protocol, model, sensor_id) to mirror telldus.SensorStore. Each
+    entry is a dict {protocol, model, sensor_id, name}. This is an in-memory
+    index; persistence is the caller's job (App.persist).
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._by_key = {}
+
+    @staticmethod
+    def key(protocol, model, sensor_id):
+        return (str(protocol), model or None, int(sensor_id))
+
+    def load(self, entries):
+        """Replace the registry from a persisted options list."""
+        table = {}
+        for raw in entries or []:
+            try:
+                protocol = str(raw["protocol"])
+                sensor_id = int(raw["sensor_id"])
+                name = str(raw["name"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            model = raw.get("model") or None
+            table[(protocol, model, sensor_id)] = {
+                "protocol": protocol, "model": model,
+                "sensor_id": sensor_id, "name": name,
+            }
+        with self._lock:
+            self._by_key = table
+
+    def list(self):
+        with self._lock:
+            return [dict(e) for e in self._by_key.values()]
+
+    def get(self, protocol, model, sensor_id):
+        with self._lock:
+            entry = self._by_key.get(self.key(protocol, model, sensor_id))
+            return dict(entry) if entry else None
+
+    def add(self, protocol, model, sensor_id, name):
+        key = self.key(protocol, model, sensor_id)
+        entry = {"protocol": key[0], "model": key[1],
+                 "sensor_id": key[2], "name": name}
+        with self._lock:
+            self._by_key[key] = dict(entry)
+        return entry
+
+    def rename(self, protocol, model, sensor_id, name):
+        key = self.key(protocol, model, sensor_id)
+        with self._lock:
+            entry = self._by_key.get(key)
+            if entry is None:
+                return None
+            entry["name"] = name
+            return dict(entry)
+
+    def remove(self, protocol, model, sensor_id):
+        key = self.key(protocol, model, sensor_id)
+        with self._lock:
+            return self._by_key.pop(key, None)
 
 
 class App(object):
     """Holds backend + supervisor state shared across requests."""
 
-    def __init__(self, backend, supervisor, bridge=None):
+    def __init__(self, backend, supervisor, registry, bridge=None):
         self.backend = backend
         self.supervisor = supervisor
+        self.registry = registry
         self.bridge = bridge
         self._lock = threading.Lock()
         if backend.mock or not supervisor.available:
@@ -79,15 +154,30 @@ class App(object):
             self.save_mode = "options"
 
     def persist(self):
-        """Write current device list back to add-on options."""
+        """Write the device list and sensor registry back to add-on options."""
         if self.backend.mock or not self.supervisor.available:
             self.save_mode = "memory"
             return
         devices = self.backend.list_devices()
-        if self.supervisor.write_devices(devices):
+        sensors = self.registry.list()
+        if self.supervisor.write_options(devices, sensors):
             self.save_mode = "options"
         else:
             self.save_mode = "memory"
+
+    def sensor_seen(self, protocol, model, sensor_id):
+        """Return the seen-sensor snapshot for a key, or None if not heard."""
+        want = self.registry.key(protocol, model, sensor_id)
+        try:
+            seen = self.backend.get_sensors()
+        except Exception:  # noqa: BLE001
+            return None
+        for s in seen:
+            got = self.registry.key(
+                s.get("protocol"), s.get("model"), s.get("sensor_id"))
+            if got == want:
+                return s
+        return None
 
 
 class ApiError(Exception):
@@ -202,8 +292,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(405, "method not allowed")
         if rest == ["events"] and method == "GET":
             return self._api_events(query)
-        if rest == ["sensors"] and method == "GET":
-            return self._api_sensors()
+        if rest == ["sensors"]:
+            if method == "GET":
+                return self._api_sensors()
+            if method == "POST":
+                return self._api_add_sensor()
+            if method == "PUT":
+                return self._api_rename_sensor()
+            if method == "DELETE":
+                return self._api_remove_sensor()
+            raise ApiError(405, "method not allowed")
         if len(rest) == 2 and rest[0] == "devices":
             dev_id = self._parse_id(rest[1])
             if method == "PUT":
@@ -349,9 +447,109 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, {"events": events, "last": last})
 
     def _api_sensors(self):
-        sensors = [_with_sensor_entity_ids(s)
-                   for s in self.app.backend.get_sensors()]
-        self._send_json(200, {"sensors": sensors})
+        """List seen sensors merged with the added-to-HA registry.
+
+        Every heard sensor appears (with ``added`` reflecting registry state);
+        registered sensors not heard since restart appear too, with empty
+        ``data``/``ts``.
+        """
+        registry = self.app.registry
+        try:
+            seen = self.app.backend.get_sensors()
+        except Exception:  # noqa: BLE001
+            seen = []
+        out = []
+        seen_keys = set()
+        for s in seen:
+            key = registry.key(
+                s.get("protocol"), s.get("model"), s.get("sensor_id"))
+            seen_keys.add(key)
+            entry = registry.get(
+                s.get("protocol"), s.get("model"), s.get("sensor_id"))
+            out.append(_sensor_view(s, entry))
+        for entry in registry.list():
+            key = registry.key(
+                entry["protocol"], entry.get("model"), entry["sensor_id"])
+            if key in seen_keys:
+                continue
+            stub = {"protocol": entry["protocol"], "model": entry.get("model"),
+                    "sensor_id": entry["sensor_id"], "data": {}, "ts": 0}
+            out.append(_sensor_view(stub, entry))
+        self._send_json(200, {"sensors": out})
+
+    def _validate_sensor_key(self, data):
+        protocol = data.get("protocol")
+        if not protocol or not isinstance(protocol, str):
+            raise ApiError(400, "protocol is required")
+        sensor_id = data.get("sensor_id")
+        if sensor_id is None:
+            raise ApiError(400, "sensor_id is required")
+        try:
+            sensor_id = int(sensor_id)
+        except (ValueError, TypeError):
+            raise ApiError(400, "sensor_id must be an integer")
+        model = data.get("model")
+        if model is not None and not isinstance(model, str):
+            raise ApiError(400, "model must be a string")
+        return protocol, (model or None), sensor_id
+
+    @staticmethod
+    def _validate_sensor_name(data):
+        name = data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ApiError(400, "name is required")
+        return name.strip()
+
+    def _sensor_view_for(self, entry):
+        seen = self.app.sensor_seen(
+            entry["protocol"], entry.get("model"), entry["sensor_id"])
+        base = seen or {"protocol": entry["protocol"],
+                        "model": entry.get("model"),
+                        "sensor_id": entry["sensor_id"], "data": {}, "ts": 0}
+        return _sensor_view(base, entry), (seen or {}).get("data") or {}
+
+    def _api_add_sensor(self):
+        data = self._read_body()
+        protocol, model, sensor_id = self._validate_sensor_key(data)
+        name = self._validate_sensor_name(data)
+        with self.app._lock:
+            if self.app.registry.get(protocol, model, sensor_id) is not None:
+                raise ApiError(409, "sensor already added to Home Assistant")
+            entry = self.app.registry.add(protocol, model, sensor_id, name)
+            self.app.persist()
+        view, latest = self._sensor_view_for(entry)
+        if self.app.bridge:
+            self.app.bridge.sensor_added(entry, latest)
+        self._send_json(201, {"sensor": view})
+
+    def _api_rename_sensor(self):
+        data = self._read_body()
+        protocol, model, sensor_id = self._validate_sensor_key(data)
+        name = self._validate_sensor_name(data)
+        with self.app._lock:
+            entry = self.app.registry.rename(protocol, model, sensor_id, name)
+            if entry is None:
+                raise ApiError(404, "sensor not added to Home Assistant")
+            self.app.persist()
+        view, latest = self._sensor_view_for(entry)
+        if self.app.bridge:
+            self.app.bridge.sensor_updated(entry, latest)
+        self._send_json(200, {"sensor": view})
+
+    def _api_remove_sensor(self):
+        data = self._read_body()
+        protocol, model, sensor_id = self._validate_sensor_key(data)
+        with self.app._lock:
+            entry = self.app.registry.remove(protocol, model, sensor_id)
+            if entry is None:
+                raise ApiError(404, "sensor not added to Home Assistant")
+            self.app.persist()
+        if self.app.bridge:
+            self.app.bridge.sensor_removed(entry)
+        self.send_response(204)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     # -- static ------------------------------------------------------------
 
@@ -404,12 +602,18 @@ def main():
         backend.start()
 
     supervisor = Supervisor()
-    bridge = MqttBridge(backend, supervisor, version=VERSION)
+    registry = SensorRegistry()
+    # Load the added-to-HA sensor registry from options. In mock mode / without
+    # a supervisor it stays memory-only, mirroring App.save_mode.
+    if not backend.mock and supervisor.available:
+        options = supervisor.read_options() or {}
+        registry.load(options.get("sensors") or [])
+    bridge = MqttBridge(backend, supervisor, registry, version=VERSION)
     try:
         bridge.start()
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write("MQTT bridge start failed (%s)\n" % exc)
-    app = App(backend, supervisor, bridge)
+    app = App(backend, supervisor, registry, bridge)
 
     server = Server(("0.0.0.0", PORT), Handler, app)
     sys.stderr.write(
