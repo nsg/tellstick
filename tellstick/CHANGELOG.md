@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.2.0
+
+- The web UI now shows the exact Home Assistant **entity ID** for every device
+  and every sensor reading (for example `switch.living_room_lamp` or
+  `sensor.fineoffset_135_temperature`) as a copyable chip — click it to copy the
+  ID to the clipboard for use in automations, scripts and dashboards.
+- The MQTT bridge sets `default_entity_id` on each discovery message, so the
+  entity ID shown in the web UI is the one Home Assistant creates.
+- Fix entity naming in Home Assistant: switch/light entities are now marked
+  as the main feature of their device (null entity name), so they take the
+  device name instead of showing it twice ("Living room lamp Living room
+  lamp"). Sensor entities are now named "Temperature"/"Humidity".
+- The MQTT discovery origin now reports the actual add-on version.
+- The web UI now shows each device's id (`#3`) on the device cards and in the
+  edit form, matching the id used in MQTT topics and the YAML configuration.
+
 ## 3.1.0
 
 Home Assistant integration is now **MQTT-only**. Devices added, edited or
