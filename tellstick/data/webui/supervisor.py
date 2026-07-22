@@ -11,6 +11,7 @@ import urllib.request
 _BASE = "http://supervisor"
 _INFO_URL = _BASE + "/addons/self/info"
 _OPTIONS_URL = _BASE + "/addons/self/options"
+_MQTT_SERVICE_URL = _BASE + "/services/mqtt"
 
 # Top-level option keys a device entry may carry (schema-flat form).
 _FLAT_PARAM_KEYS = ("house", "unit", "code", "fade", "system", "units")
@@ -50,6 +51,23 @@ class Supervisor(object):
             return None
         data = result.get("data") or {}
         return data.get("options") or {}
+
+    def mqtt_service(self):
+        """Return the MQTT broker connection info dict, or None.
+
+        Queries the Supervisor services API (`GET /services/mqtt`). The
+        `services: ["mqtt:want"]` declaration in config.yaml grants access.
+        Returns the `data` dict (host, port, ssl, username, password,
+        protocol) or None when unavailable/not configured.
+        """
+        if not self.available:
+            return None
+        try:
+            result = self._request(_MQTT_SERVICE_URL)
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+        data = result.get("data")
+        return data or None
 
     def write_devices(self, devices):
         """Persist the device list to add-on options.

@@ -64,30 +64,12 @@ for device in $(bashio::config 'devices|keys'); do
     ) >> "${CONFIG}"
 done
 
-bashio::log.info "Exposing sockets and loading service..."
-
-# Expose the unix socket to internal network
-socat TCP-LISTEN:50800,reuseaddr,fork UNIX-CONNECT:/tmp/TelldusClient &
-socat TCP-LISTEN:50801,reuseaddr,fork UNIX-CONNECT:/tmp/TelldusEvents &
+bashio::log.info "Starting service..."
 
 # Run telldus-core daemon in the background
 /usr/local/sbin/telldusd --nodaemon < /dev/null &
 
-# Launch the Ingress web UI (served through Home Assistant Ingress on :8099)
+# Launch the Ingress web UI + MQTT bridge as the foreground process so the
+# container stays up for as long as it runs.
 bashio::log.info "Starting web UI..."
-python3 /webui/app.py &
-
-# Listen for input to tdtool
-bashio::log.info "Starting event listener..."
-while read -r input; do
-    # parse JSON value
-    funct=$(bashio::jq "${input}" '.function')
-    devid=$(bashio::jq "${input}" '.device // empty')
-    bashio::log.info "Read ${funct} / ${devid}"
-
-    if ! msg="$(tdtool "--${funct}" "${devid}")"; then
-        bashio::log.error "TellStick ${funct} fails -> ${msg}"
-    else
-        bashio::log.info "TellStick ${funct} success -> ${msg}"
-    fi
-done
+exec python3 /webui/app.py

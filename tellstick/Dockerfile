@@ -11,8 +11,8 @@ RUN \
         confuse \
         libftdi1 \
         libstdc++ \
+        py3-paho-mqtt \
         python3 \
-        socat \
     && apk add --no-cache --virtual .build-dependencies \
         argp-standalone \
         build-base \

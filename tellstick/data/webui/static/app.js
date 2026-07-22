@@ -142,6 +142,15 @@ async function loadStatus() {
     } else {
       banner.hidden = true;
     }
+    const mqttBanner = $('#mqtt-banner');
+    if (s.mqtt && s.mqtt !== 'connected') {
+      mqttBanner.textContent = 'Devices will not appear in Home Assistant ' +
+        'until an MQTT broker is available — install the Mosquitto broker ' +
+        'add-on.';
+      mqttBanner.hidden = false;
+    } else {
+      mqttBanner.hidden = true;
+    }
   } catch (e) { /* status is best-effort */ }
 }
 

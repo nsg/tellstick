@@ -17,8 +17,9 @@ from urllib.parse import urlsplit, parse_qs
 
 import telldus
 from supervisor import Supervisor
+from mqtt import MqttBridge
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 PORT = int(os.environ.get("PORT", "8099"))
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,9 +50,10 @@ _VALID_ACTIONS = ("on", "off", "dim", "learn")
 class App(object):
     """Holds backend + supervisor state shared across requests."""
 
-    def __init__(self, backend, supervisor):
+    def __init__(self, backend, supervisor, bridge=None):
         self.backend = backend
         self.supervisor = supervisor
+        self.bridge = bridge
         self._lock = threading.Lock()
         if backend.mock or not supervisor.available:
             self.save_mode = "memory"
@@ -210,11 +212,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_status(self):
         app = self.app
+        mqtt_status = app.bridge.status() if app.bridge else "unavailable"
         self._send_json(200, {
             "version": VERSION,
             "mock": bool(app.backend.mock),
             "controllers": int(app.backend.controllers()),
             "save": app.save_mode,
+            "mqtt": mqtt_status,
         })
 
     def _api_list_devices(self):
@@ -250,12 +254,15 @@ class Handler(BaseHTTPRequestHandler):
             except telldus.TelldusError as exc:
                 raise ApiError(500, str(exc))
             self.app.persist()
+        if self.app.bridge:
+            self.app.bridge.device_added(device)
         self._send_json(201, {"device": device})
 
     def _api_update_device(self, dev_id):
         data = self._read_body()
         name, protocol, model, params = self._validate_device_body(data)
         with self.app._lock:
+            old_device = self.app.backend.get_device(dev_id)
             try:
                 device = self.app.backend.update_device(
                     dev_id, name, protocol, model, params)
@@ -264,10 +271,13 @@ class Handler(BaseHTTPRequestHandler):
             except telldus.TelldusError as exc:
                 raise ApiError(500, str(exc))
             self.app.persist()
+        if self.app.bridge:
+            self.app.bridge.device_updated(device, old_device)
         self._send_json(200, {"device": device})
 
     def _api_delete_device(self, dev_id):
         with self.app._lock:
+            removed = self.app.backend.get_device(dev_id)
             try:
                 self.app.backend.remove_device(dev_id)
             except KeyError:
@@ -275,6 +285,8 @@ class Handler(BaseHTTPRequestHandler):
             except telldus.TelldusError as exc:
                 raise ApiError(500, str(exc))
             self.app.persist()
+        if self.app.bridge and removed:
+            self.app.bridge.device_removed(removed)
         self.send_response(204)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
@@ -370,17 +382,24 @@ def main():
         backend.start()
 
     supervisor = Supervisor()
-    app = App(backend, supervisor)
+    bridge = MqttBridge(backend, supervisor, version=VERSION)
+    try:
+        bridge.start()
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write("MQTT bridge start failed (%s)\n" % exc)
+    app = App(backend, supervisor, bridge)
 
     server = Server(("0.0.0.0", PORT), Handler, app)
     sys.stderr.write(
-        "TellStick web UI listening on 0.0.0.0:%d (mock=%s, save=%s)\n"
-        % (PORT, backend.mock, app.save_mode))
+        "TellStick web UI listening on 0.0.0.0:%d "
+        "(mock=%s, save=%s, mqtt=%s)\n"
+        % (PORT, backend.mock, app.save_mode, bridge.status()))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        bridge.close()
         backend.close()
         server.server_close()
 

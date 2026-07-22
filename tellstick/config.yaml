@@ -42,6 +42,7 @@ schema:
       unit: str?
       units: str?
 startup: system
-stdin: true
 usb: true
 init: false
+services:
+  - mqtt:want

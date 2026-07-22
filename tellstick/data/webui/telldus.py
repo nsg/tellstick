@@ -86,6 +86,11 @@ class SensorStore(object):
     def __init__(self):
         self._lock = threading.Lock()
         self._sensors = {}
+        self._listeners = []
+
+    def add_listener(self, cb):
+        """Register cb(protocol, model, sensor_id, data) fired after updates."""
+        self._listeners.append(cb)
 
     def update(self, protocol, model, sensor_id, data_type, value):
         key = (protocol, model, sensor_id)
@@ -105,6 +110,12 @@ class SensorStore(object):
             elif data_type == self._DATATYPE_HUMIDITY:
                 entry["data"]["humidity"] = value
             entry["ts"] = time.time()
+            snapshot = dict(entry["data"])
+        for cb in list(self._listeners):
+            try:
+                cb(protocol, model, sensor_id, snapshot)
+            except Exception:
+                pass
 
     def get(self):
         with self._lock:
@@ -144,6 +155,31 @@ _RAW_CB = ctypes.CFUNCTYPE(
 _SENSOR_CB = ctypes.CFUNCTYPE(
     None, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int,
     ctypes.c_char_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+# void (*TDDeviceEvent)(int deviceId, int method, const char *data,
+#                       int callbackId, void *context)
+_DEVICE_CB = ctypes.CFUNCTYPE(
+    None, ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+    ctypes.c_void_p)
+
+
+def _method_to_state(method, data):
+    """Map a TELLSTICK_* method bitflag + data string to (lastcmd, dimvalue).
+
+    Returns None when the method is not a state-changing on/off/dim command.
+    """
+    if method & TELLSTICK_DIM:
+        dimvalue = None
+        if data:
+            try:
+                dimvalue = int(data)
+            except (ValueError, TypeError):
+                dimvalue = None
+        return "dim", dimvalue
+    if method & TELLSTICK_TURNOFF:
+        return "off", None
+    if method & TELLSTICK_TURNON:
+        return "on", None
+    return None
 
 
 class TelldusBackend(object):
@@ -153,13 +189,29 @@ class TelldusBackend(object):
         self.mock = False
         self.events = EventStore()
         self.sensors = SensorStore()
+        self._device_listeners = []
         self._lib = self._load()
         self._configure()
         # Keep callback objects referenced for the process lifetime.
         self._raw_cb = _RAW_CB(self._on_raw_event)
         self._sensor_cb = _SENSOR_CB(self._on_sensor_event)
+        self._device_cb = _DEVICE_CB(self._on_device_event)
         self._raw_cb_id = None
         self._sensor_cb_id = None
+        self._device_cb_id = None
+
+    # -- device-state listeners --------------------------------------------
+
+    def add_device_listener(self, cb):
+        """Register cb(device_id, lastcmd, dimvalue) for device state changes."""
+        self._device_listeners.append(cb)
+
+    def _fire_device_event(self, device_id, lastcmd, dimvalue):
+        for cb in list(self._device_listeners):
+            try:
+                cb(device_id, lastcmd, dimvalue)
+            except Exception:
+                pass
 
     # -- library loading ---------------------------------------------------
 
@@ -227,6 +279,8 @@ class TelldusBackend(object):
         lib.tdRegisterRawDeviceEvent.restype = c_int
         lib.tdRegisterSensorEvent.argtypes = [_SENSOR_CB, c_void_p]
         lib.tdRegisterSensorEvent.restype = c_int
+        lib.tdRegisterDeviceEvent.argtypes = [_DEVICE_CB, c_void_p]
+        lib.tdRegisterDeviceEvent.restype = c_int
         lib.tdUnregisterCallback.argtypes = [c_int]
         lib.tdUnregisterCallback.restype = c_int
 
@@ -245,6 +299,8 @@ class TelldusBackend(object):
         self._raw_cb_id = self._lib.tdRegisterRawDeviceEvent(self._raw_cb, None)
         self._sensor_cb_id = self._lib.tdRegisterSensorEvent(
             self._sensor_cb, None)
+        self._device_cb_id = self._lib.tdRegisterDeviceEvent(
+            self._device_cb, None)
 
     def close(self):
         try:
@@ -252,6 +308,8 @@ class TelldusBackend(object):
                 self._lib.tdUnregisterCallback(self._raw_cb_id)
             if self._sensor_cb_id is not None:
                 self._lib.tdUnregisterCallback(self._sensor_cb_id)
+            if self._device_cb_id is not None:
+                self._lib.tdUnregisterCallback(self._device_cb_id)
             self._lib.tdClose()
         except Exception:
             pass
@@ -296,6 +354,17 @@ class TelldusBackend(object):
             mod = model.decode("utf-8", "replace") if model else ""
             val = value.decode("utf-8", "replace") if value else ""
             self.sensors.update(proto, mod, sensor_id, data_type, val)
+        except Exception:
+            pass
+
+    def _on_device_event(self, device_id, method, data, callback_id, context):
+        try:
+            text = data.decode("utf-8", "replace") if data else ""
+            mapped = _method_to_state(method, text)
+            if mapped is None:
+                return
+            lastcmd, dimvalue = mapped
+            self._fire_device_event(device_id, lastcmd, dimvalue)
         except Exception:
             pass
 
@@ -447,6 +516,7 @@ class MockBackend(object):
         self.mock = True
         self.events = EventStore()
         self.sensors = SensorStore()
+        self._device_listeners = []
         self._lock = threading.Lock()
         self._next_id = 1
         self._devices = {}
@@ -459,6 +529,19 @@ class MockBackend(object):
         self._add_mock(
             "Bedroom dimmer", "arctech", "selflearning-dimmer",
             {"house": "12345678", "unit": "2"})
+
+    # -- device-state listeners --------------------------------------------
+
+    def add_device_listener(self, cb):
+        """Register cb(device_id, lastcmd, dimvalue) for device state changes."""
+        self._device_listeners.append(cb)
+
+    def _fire_device_event(self, device_id, lastcmd, dimvalue):
+        for cb in list(self._device_listeners):
+            try:
+                cb(device_id, lastcmd, dimvalue)
+            except Exception:
+                pass
 
     # -- helpers -----------------------------------------------------------
 
@@ -516,6 +599,8 @@ class MockBackend(object):
         ]
         i = 0
         last_sensor = 0.0
+        last_remote = 0.0
+        remote_on = False
         while not self._stop.is_set():
             combo = combos[i % len(combos)]
             raw = ";".join("%s:%s" % (k, v) for k, v in combo.items()) + ";"
@@ -531,6 +616,19 @@ class MockBackend(object):
                     "fineoffset", "temperaturehumidity", 135, 1, temp)
                 self.sensors.update(
                     "fineoffset", "temperaturehumidity", 135, 2, hum)
+
+            # Simulate an external remote toggling device 1 every ~15s so
+            # state publishing (device events) is testable without hardware.
+            if now - last_remote >= 15:
+                last_remote = now
+                remote_on = not remote_on
+                with self._lock:
+                    dev = self._devices.get(1)
+                    if dev is not None:
+                        dev["lastcmd"] = "on" if remote_on else "off"
+                if dev is not None:
+                    self._fire_device_event(
+                        1, "on" if remote_on else "off", None)
 
             self._stop.wait(5)
 
@@ -574,21 +672,29 @@ class MockBackend(object):
             del self._devices[dev_id]
 
     def action(self, dev_id, action, value=None):
+        fire = None
         with self._lock:
             dev = self._devices.get(dev_id)
             if dev is None:
                 raise KeyError(dev_id)
             if action == "on":
                 dev["lastcmd"] = "on"
+                fire = ("on", None)
             elif action == "off":
                 dev["lastcmd"] = "off"
+                fire = ("off", None)
             elif action == "dim":
                 dev["lastcmd"] = "dim"
                 dev["dimvalue"] = 0 if value is None else int(value)
+                fire = ("dim", dev["dimvalue"])
             elif action == "learn":
                 pass
             else:
                 raise ValueError("unknown action: %s" % action)
+        # Fire outside the lock: a real TellStick reports the resulting state
+        # back through a device-event callback, so mirror that here.
+        if fire is not None:
+            self._fire_device_event(dev_id, fire[0], fire[1])
 
     def get_events(self, since=0):
         return self.events.get(since)
