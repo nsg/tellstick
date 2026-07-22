@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 3.3.0
+
+**Breaking:** sensors previously auto-discovered in Home Assistant will
+disappear after this upgrade — add them back (and name them) with the new
+"Add to HA" workflow on the *Events & sensors* tab. Sensor entity ids are now
+derived from the name you choose instead of the protocol/id.
 
 - **New Home Assistant look and feel.** The web UI is redesigned to read as a
   native Home Assistant page: HA design tokens (colors, Roboto typography,

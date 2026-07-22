@@ -19,7 +19,7 @@ import telldus
 from supervisor import Supervisor
 from mqtt import MqttBridge, device_entity_id, sensor_entity_id
 
-VERSION = "3.2.0"
+VERSION = "3.3.0"
 PORT = int(os.environ.get("PORT", "8099"))
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
