@@ -113,6 +113,12 @@ This section shows a live feed of raw RF events (useful for debugging what the
 Duo is hearing) and a table of readings from detected 433 MHz sensors
 (temperature / humidity and similar).
 
+Sensors are **not** sent to Home Assistant automatically — a heard sensor only
+appears in this table. To expose one, press **Add to HA**, give it a name, and
+confirm; the add-on then publishes it to Home Assistant over MQTT. Added sensors
+show their name and copyable entity IDs, and can be **renamed** or **removed from
+HA** at any time. See [Home Assistant integration](#home-assistant-integration).
+
 ## YAML configuration
 
 Editing the **Configuration** tab directly is still fully supported, and is what
@@ -224,9 +230,10 @@ documentation. The web UI's manual-add form is driven by the same data.
 ### Sensor protocols
 
 These are receive-only and are detected automatically — there is nothing to
-configure. Their readings appear in the **Events & sensors** section, and each
-sensor is auto-discovered as a Home Assistant sensor over MQTT the first time it
-is heard (see [Home Assistant integration](#home-assistant-integration)).
+configure. Their readings appear in the **Events & sensors** section. A sensor is
+only exposed to Home Assistant once you **add it** there and give it a name (see
+[Home Assistant integration](#home-assistant-integration)); heard-but-not-added
+sensors stay in the web UI only.
 
 | Protocol | Models |
 |----------|--------|
@@ -268,8 +275,13 @@ appear in Home Assistant until a broker is available.
   Assistant immediately.
 - When you **delete** a device, the add-on clears the discovery message and Home
   Assistant removes the entity and its device.
-- On add-on start every configured device is published, so the full set is kept
-  in sync.
+- Sensors are opt-in: when you **Add** a sensor to Home Assistant (naming it in
+  the **Events & sensors** table) the add-on publishes discovery plus its latest
+  reading. **Renaming** republishes discovery under the same entities, and
+  **Remove from HA** clears the discovery messages so Home Assistant drops the
+  sensor. Sensors you have not added are never published.
+- On add-on start every configured device and every added sensor is published,
+  so the full set is kept in sync.
 
 ### Entity types
 
@@ -277,7 +289,7 @@ appear in Home Assistant until a broker is available.
 |--------|-----------------------|
 | Dimmer (`selflearning-dimmer`, `ikea`, …) | `light` — supports on/off and **brightness** (0–255) |
 | Switch (everything else that turns on/off) | `switch` |
-| 433 MHz temperature / humidity sensor | `sensor` — **auto-discovered** the first time the sensor is heard |
+| 433 MHz temperature / humidity sensor | `sensor` — published only after you **add it to HA** and name it |
 
 Each device becomes one Home Assistant device (manufacturer *Telldus*, model
 `<protocol>/<model>`) so it groups cleanly in the UI.
@@ -285,8 +297,11 @@ Each device becomes one Home Assistant device (manufacturer *Telldus*, model
 ### Entity IDs
 
 The web UI shows the exact Home Assistant entity ID for every device and every
-sensor reading as a small monospace chip — for example `switch.living_room_lamp`
-or `sensor.fineoffset_135_temperature`. Click a chip to copy the ID to the
+added sensor reading as a small monospace chip — for example
+`switch.living_room_lamp` or, for a sensor you added as *Garden*,
+`sensor.garden_temperature`. Sensor entity IDs are derived from the name you give
+the sensor, so renaming keeps the same entity (the underlying `unique_id` is
+stable) while updating the suggested ID. Click a chip to copy the ID to the
 clipboard, ready to paste into an automation, script or dashboard.
 
 The bridge suggests this ID to Home Assistant in the discovery message (via the

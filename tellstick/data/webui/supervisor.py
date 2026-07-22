@@ -69,18 +69,22 @@ class Supervisor(object):
         data = result.get("data")
         return data or None
 
-    def write_devices(self, devices):
-        """Persist the device list to add-on options.
+    def write_options(self, devices, sensors):
+        """Persist the device and sensor registries to add-on options.
 
-        `devices` is the API-shaped list (nested `parameters`); it is flattened
-        into the schema form here. Returns True on success, False otherwise.
+        `devices` is the API-shaped list (nested `parameters`) and `sensors` is
+        the registry list; both are flattened into the schema form here. They
+        are written in a single POST so one key can never clobber the other.
+        Returns True on success, False otherwise.
         """
         if not self.available:
             return False
-        flat = [device_to_option(d) for d in devices]
+        flat_devices = [device_to_option(d) for d in devices]
+        flat_sensors = [sensor_to_option(s) for s in sensors]
         try:
             self._request(_OPTIONS_URL, method="POST",
-                          body={"options": {"devices": flat}})
+                          body={"options": {"devices": flat_devices,
+                                            "sensors": flat_sensors}})
             return True
         except (urllib.error.URLError, OSError, ValueError):
             return False
@@ -101,4 +105,17 @@ def device_to_option(device):
         value = parameters.get(key)
         if value is not None and value != "":
             entry[key] = str(value)
+    return entry
+
+
+def sensor_to_option(sensor):
+    """Flatten a registry sensor dict into a schema-compliant options entry."""
+    entry = {
+        "protocol": str(sensor["protocol"]),
+        "sensor_id": int(sensor["sensor_id"]),
+        "name": str(sensor["name"]),
+    }
+    model = sensor.get("model")
+    if model:
+        entry["model"] = str(model)
     return entry

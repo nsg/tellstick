@@ -488,6 +488,79 @@ async function loadEvents() {
   } catch (e) { /* transient */ }
 }
 
+// Sensors are only exposed to Home Assistant when the user explicitly adds
+// them with a name; the table below drives that opt-in workflow.
+let lastSensors = [];              // cache so UI toggles re-render without a poll
+let sensorEditKey = null;          // key with an open add/rename name form
+let confirmingSensorRemove = null; // key awaiting remove confirmation
+
+// Stable UI key + wire identity ((protocol, model, sensor_id)) for a sensor.
+function sensorKey(s) {
+  return [s.protocol, s.model ?? '', s.sensor_id].join('|');
+}
+function sensorIdent(s) {
+  const ident = { protocol: s.protocol, sensor_id: s.sensor_id };
+  if (s.model != null && s.model !== '') ident.model = s.model;
+  return ident;
+}
+
+function refreshSensors() { renderSensors(lastSensors); }
+
+// Inline name form (input + confirm + cancel) shared by Add and Rename.
+function sensorNameForm(value, confirmLabel, onConfirm) {
+  const input = el('input', { type: 'text', class: 'sensor-name-input',
+    placeholder: 'Name in Home Assistant', value });
+  const submit = () => {
+    const name = input.value.trim();
+    if (!name) { toast('Enter a name', 'err'); input.focus(); return; }
+    onConfirm(name);
+  };
+  const cancel = () => { sensorEditKey = null; refreshSensors(); };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+  });
+  setTimeout(() => input.focus(), 0);
+  return el('div', { class: 'sensor-nameform' }, input,
+    el('button', { class: 'btn', text: confirmLabel, onclick: submit }),
+    el('button', { class: 'ghost', text: 'Cancel', onclick: cancel }));
+}
+
+function sensorHaCell(s) {
+  const key = sensorKey(s);
+  const cell = el('td', { class: 'sha' });
+
+  if (!s.added) {
+    if (sensorEditKey === key) {
+      cell.append(sensorNameForm('', 'Add', name => addSensor(s, name)));
+    } else {
+      cell.append(el('button', { class: 'btn', text: 'Add to HA',
+        onclick: () => { sensorEditKey = key; confirmingSensorRemove = null; refreshSensors(); } }));
+    }
+    return cell;
+  }
+
+  if (sensorEditKey === key) {
+    cell.append(sensorNameForm(s.name || '', 'Save', name => renameSensor(s, name)));
+    return cell;
+  }
+
+  cell.append(el('div', { class: 'sname', text: s.name || '' }));
+  const actions = el('div', { class: 'sha-actions' });
+  actions.append(el('button', { class: 'btn', text: 'Rename',
+    onclick: () => { sensorEditKey = key; confirmingSensorRemove = null; refreshSensors(); } }));
+  if (confirmingSensorRemove === key) {
+    actions.append(el('button', { class: 'danger-btn', text: 'Confirm remove', onclick: () => removeSensor(s) }));
+    actions.append(el('button', { class: 'ghost', text: 'Cancel',
+      onclick: () => { confirmingSensorRemove = null; refreshSensors(); } }));
+  } else {
+    actions.append(el('button', { class: 'danger-btn', text: 'Remove from HA',
+      onclick: () => { confirmingSensorRemove = key; refreshSensors(); } }));
+  }
+  cell.append(actions);
+  return cell;
+}
+
 function renderSensors(sensors) {
   $('#sensors-empty').hidden = sensors.length > 0;
   const tb = $('#sensor-rows');
@@ -507,14 +580,50 @@ function renderSensors(sensors) {
         d.temperature != null ? ids.temperature : null),
       reading(d.humidity != null ? `${d.humidity}%` : '—',
         d.humidity != null ? ids.humidity : null),
-      el('td', { text: s.ts ? timeAgo(s.ts) : '' })));
+      el('td', { text: s.ts ? timeAgo(s.ts) : '' }),
+      sensorHaCell(s)));
   }
+}
+
+async function addSensor(s, name) {
+  try {
+    await api('api/sensors', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign(sensorIdent(s), { name })) });
+    sensorEditKey = null;
+    toast('Added to Home Assistant');
+    loadSensors();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function renameSensor(s, name) {
+  try {
+    await api('api/sensors', { method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign(sensorIdent(s), { name })) });
+    sensorEditKey = null;
+    toast('Sensor renamed');
+    loadSensors();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function removeSensor(s) {
+  try {
+    await api('api/sensors', { method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sensorIdent(s)) });
+    confirmingSensorRemove = null;
+    toast('Removed from Home Assistant');
+    loadSensors();
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function loadSensors() {
   try {
     const data = await api('api/sensors');
-    renderSensors(data.sensors || []);
+    lastSensors = data.sensors || [];
+    if (sensorEditKey) return;   // keep an open name form from being wiped
+    renderSensors(lastSensors);
   } catch (e) { /* transient */ }
 }
 
