@@ -344,7 +344,9 @@ async function removeDevice(id) {
 async function loadDevices() {
   try {
     const data = await api('api/devices');
-    renderDevices(data.devices || []);
+    knownDevices = data.devices || [];
+    renderDevices(knownDevices);
+    renderListen();   // matcher depends on the device list
   } catch (e) { /* transient poll error, stay quiet */ }
 }
 
@@ -475,22 +477,51 @@ function maybePromptLearn(device) {
 }
 
 /* ---------- Listen mode (from api/events) ---------- */
-const listenSeen = new Map();   // signature -> {event, count, node}
+const RECENT_WINDOW = 120;      // seconds; signals last seen within this go in "Recent"
+// signature -> {event, count, firstSeen, lastSeen} (timestamps are epoch seconds)
+const listenSeen = new Map();
+let knownDevices = [];          // latest api/devices list, for the added-matcher
+let listenAddedOpen = false;    // open state of the "Already added" listen section
 
 function eventSig(ev) {
   return [ev.protocol, ev.model, ev.house, ev.unit, ev.code].map(x => x ?? '').join('|');
 }
 
+// The configured device a received signal already belongs to, or null. A match
+// means same protocol and equal house/unit/code (trimmed strings); model is
+// ignored because remotes often report a different model variant than the
+// configured device.
+function matchedDevice(ev) {
+  const norm = v => (v == null ? '' : String(v).trim());
+  for (const d of knownDevices) {
+    if (norm(d.protocol) !== norm(ev.protocol)) continue;
+    const p = d.parameters || {};
+    if (norm(p.house) === norm(ev.house) &&
+        norm(p.unit) === norm(ev.unit) &&
+        norm(p.code) === norm(ev.code)) {
+      return d;
+    }
+  }
+  return null;
+}
+
+// Fold an event into the listen model. The DOM is (re)built by renderListen().
 function addListenRow(ev) {
   if (!ev.protocol) return;   // need at least a protocol to prefill
   const sig = eventSig(ev);
+  const ts = ev.ts || Math.floor(Date.now() / 1000);
   const seen = listenSeen.get(sig);
   if (seen) {
     seen.count += (ev.count || 1);
-    $('.badge', seen.node).textContent = `×${seen.count}`;
+    seen.event = ev;
+    seen.lastSeen = Math.max(seen.lastSeen, ts);
     return;
   }
-  $('#listen-empty').hidden = true;
+  listenSeen.set(sig, { event: ev, count: ev.count || 1, firstSeen: ts, lastSeen: ts });
+}
+
+function listenRowNode(entry, device) {
+  const ev = entry.event;
   const bits = [];
   if (ev.house != null) bits.push(`house ${ev.house}`);
   if (ev.unit != null) bits.push(`unit ${ev.unit}`);
@@ -498,15 +529,58 @@ function addListenRow(ev) {
   if (ev.method) bits.push(ev.method);
 
   const title = [ev.protocol, ev.model].filter(Boolean).join(' / ');
-  const row = el('button', { class: 'listen-row', type: 'button',
+  const clock = new Date(entry.lastSeen * 1000).toLocaleTimeString();
+  const inner = el('div', {},
+    el('div', { class: 'lrow-title', text: title }),
+    el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' }),
+    el('div', { class: 'lseen', text: `${timeAgo(entry.lastSeen)} · ${clock}` }));
+  if (device) {
+    inner.append(el('div', { class: 'lmatch', text: `→ ${device.name} #${device.id}` }));
+  }
+  return el('button', { class: 'listen-row', type: 'button',
     onclick: () => prefillFromEvent(ev) },
-    el('div', {},
-      el('div', { class: 'lrow-title', text: title }),
-      el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' })),
-    el('span', { class: 'badge', text: `×${ev.count || 1}` }));
+    inner,
+    el('span', { class: 'badge', text: `×${entry.count}` }));
+}
 
-  listenSeen.set(sig, { count: ev.count || 1, node: row });
-  $('#listen-list').prepend(row);
+// Rebuild the listen list: newest-first, grouped into Recent / Older, with
+// signals that already match a configured device tucked into a collapsed
+// "Already added" section at the bottom.
+function renderListen() {
+  const list = $('#listen-list');
+  list.textContent = '';
+  const entries = Array.from(listenSeen.values()).sort((a, b) => b.lastSeen - a.lastSeen);
+  $('#listen-empty').hidden = entries.length > 0;
+
+  const added = [];
+  const fresh = [];
+  for (const entry of entries) {
+    const device = matchedDevice(entry.event);
+    if (device) added.push({ entry, device });
+    else fresh.push(entry);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const groups = [
+    { label: 'Recent', rows: fresh.filter(e => now - e.lastSeen <= RECENT_WINDOW) },
+    { label: 'Older',  rows: fresh.filter(e => now - e.lastSeen > RECENT_WINDOW) },
+  ];
+  for (const g of groups) {
+    if (!g.rows.length) continue;
+    list.append(el('div', { class: 'listen-group', text: g.label }));
+    for (const entry of g.rows) list.append(listenRowNode(entry));
+  }
+
+  if (added.length) {
+    const body = el('div', { class: 'listen-list' });
+    for (const m of added) body.append(listenRowNode(m.entry, m.device));
+    const details = el('details', { class: 'added-details' },
+      el('summary', {}, el('span', { class: 'summary-label', text: `Already added (${added.length})` })),
+      body);
+    details.open = listenAddedOpen;
+    details.addEventListener('toggle', () => { listenAddedOpen = details.open; });
+    list.append(details);
+  }
 }
 
 function prefillFromEvent(ev) {
@@ -547,6 +621,7 @@ function renderEvents(events) {
     addListenRow(ev);
   }
   while (feed.children.length > feedMax) feed.lastChild.remove();
+  renderListen();
 }
 
 async function loadEvents() {
@@ -557,33 +632,180 @@ async function loadEvents() {
   } catch (e) { /* transient */ }
 }
 
+// Sensors are only exposed to Home Assistant when the user explicitly adds
+// them with a name; the table below drives that opt-in workflow.
+let lastSensors = [];              // cache so UI toggles re-render without a poll
+let sensorEditKey = null;          // key with an open add/rename name form
+let confirmingSensorRemove = null; // key awaiting remove confirmation
+let sensorsAddedOpen = false;      // open state of the "Already added" sensors section
+
+// Stable UI key + wire identity ((protocol, model, sensor_id)) for a sensor.
+function sensorKey(s) {
+  return [s.protocol, s.model ?? '', s.sensor_id].join('|');
+}
+function sensorIdent(s) {
+  const ident = { protocol: s.protocol, sensor_id: s.sensor_id };
+  if (s.model != null && s.model !== '') ident.model = s.model;
+  return ident;
+}
+
+function refreshSensors() { renderSensors(lastSensors); }
+
+// Inline name form (input + confirm + cancel) shared by Add and Rename.
+function sensorNameForm(value, confirmLabel, onConfirm) {
+  const input = el('input', { type: 'text', class: 'sensor-name-input',
+    placeholder: 'Name in Home Assistant', value });
+  const submit = () => {
+    const name = input.value.trim();
+    if (!name) { toast('Enter a name', 'err'); input.focus(); return; }
+    onConfirm(name);
+  };
+  const cancel = () => { sensorEditKey = null; refreshSensors(); };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+  });
+  setTimeout(() => input.focus(), 0);
+  return el('div', { class: 'sensor-nameform' }, input,
+    el('button', { class: 'btn btn-filled btn-sm', text: confirmLabel, onclick: submit }),
+    el('button', { class: 'btn btn-text btn-sm', text: 'Cancel', onclick: cancel }));
+}
+
+function sensorHaCell(s) {
+  const key = sensorKey(s);
+  const cell = el('td', { class: 'sha' });
+
+  if (!s.added) {
+    if (sensorEditKey === key) {
+      cell.append(sensorNameForm('', 'Add', name => addSensor(s, name)));
+    } else {
+      cell.append(el('button', { class: 'btn btn-filled btn-sm', text: 'Add to HA',
+        onclick: () => { sensorEditKey = key; confirmingSensorRemove = null; refreshSensors(); } }));
+    }
+    return cell;
+  }
+
+  if (sensorEditKey === key) {
+    cell.append(sensorNameForm(s.name || '', 'Save', name => renameSensor(s, name)));
+    return cell;
+  }
+
+  cell.append(el('div', { class: 'sname', text: s.name || '' }));
+  const actions = el('div', { class: 'sha-actions' });
+  actions.append(el('button', { class: 'btn btn-text btn-sm', text: 'Rename',
+    onclick: () => { sensorEditKey = key; confirmingSensorRemove = null; refreshSensors(); } }));
+  if (confirmingSensorRemove === key) {
+    actions.append(el('button', { class: 'btn btn-danger btn-sm', text: 'Confirm remove', onclick: () => removeSensor(s) }));
+    actions.append(el('button', { class: 'btn btn-text btn-sm', text: 'Cancel',
+      onclick: () => { confirmingSensorRemove = null; refreshSensors(); } }));
+  } else {
+    actions.append(el('button', { class: 'btn btn-danger btn-sm', text: 'Remove from HA',
+      onclick: () => { confirmingSensorRemove = key; refreshSensors(); } }));
+  }
+  cell.append(actions);
+  return cell;
+}
+
+function sensorRow(s) {
+  const d = s.data || {};
+  const ids = s.entity_ids || {};
+  const reading = (value, id) => {
+    const cell = el('td', { class: 'sreading' }, el('div', { class: 'rval', text: value }));
+    if (id) cell.append(entityChip(id));
+    return cell;
+  };
+  return el('tr', {},
+    el('td', { text: [s.protocol, s.model].filter(Boolean).join(' / ') }),
+    el('td', { text: s.sensor_id != null ? String(s.sensor_id) : '' }),
+    reading(d.temperature != null ? `${d.temperature}°` : '—',
+      d.temperature != null ? ids.temperature : null),
+    reading(d.humidity != null ? `${d.humidity}%` : '—',
+      d.humidity != null ? ids.humidity : null),
+    el('td', { text: s.ts ? timeAgo(s.ts) : '' }),
+    sensorHaCell(s));
+}
+
+function sensorsTable(rows) {
+  const tbody = el('tbody', {});
+  for (const s of rows) tbody.append(sensorRow(s));
+  return el('table', { class: 'data-table sensors' },
+    el('thead', {}, el('tr', {},
+      el('th', { text: 'Protocol / model' }),
+      el('th', { text: 'ID' }),
+      el('th', { text: 'Temp' }),
+      el('th', { text: 'Humidity' }),
+      el('th', { text: 'Updated' }),
+      el('th', { text: 'Home Assistant' }))),
+    tbody);
+}
+
+// Not-yet-added sensors fill the main table; sensors already added to HA move
+// into a collapsed "Already added" section at the bottom.
 function renderSensors(sensors) {
-  $('#sensors-empty').hidden = sensors.length > 0;
+  const notAdded = sensors.filter(s => !s.added);
+  const added = sensors.filter(s => s.added);
+
+  const empty = $('#sensors-empty');
+  empty.hidden = notAdded.length > 0;
+  empty.textContent = sensors.length
+    ? 'All seen sensors are added'
+    : 'No sensor readings yet.';
+
   const tb = $('#sensor-rows');
   tb.textContent = '';
-  for (const s of sensors) {
-    const d = s.data || {};
-    const ids = s.entity_ids || {};
-    const reading = (value, id) => {
-      const cell = el('td', { class: 'sreading' }, el('div', { class: 'rval', text: value }));
-      if (id) cell.append(entityChip(id));
-      return cell;
-    };
-    tb.append(el('tr', {},
-      el('td', { text: [s.protocol, s.model].filter(Boolean).join(' / ') }),
-      el('td', { text: s.sensor_id != null ? String(s.sensor_id) : '' }),
-      reading(d.temperature != null ? `${d.temperature}°` : '—',
-        d.temperature != null ? ids.temperature : null),
-      reading(d.humidity != null ? `${d.humidity}%` : '—',
-        d.humidity != null ? ids.humidity : null),
-      el('td', { text: s.ts ? timeAgo(s.ts) : '' })));
+  for (const s of notAdded) tb.append(sensorRow(s));
+
+  const wrap = $('#sensors-added');
+  wrap.textContent = '';
+  if (added.length) {
+    const details = el('details', { class: 'added-details' },
+      el('summary', {}, el('span', { class: 'summary-label', text: `Already added (${added.length})` })),
+      sensorsTable(added));
+    details.open = sensorsAddedOpen;
+    details.addEventListener('toggle', () => { sensorsAddedOpen = details.open; });
+    wrap.append(details);
   }
+}
+
+async function addSensor(s, name) {
+  try {
+    await api('api/sensors', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign(sensorIdent(s), { name })) });
+    sensorEditKey = null;
+    toast('Added to Home Assistant');
+    loadSensors();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function renameSensor(s, name) {
+  try {
+    await api('api/sensors', { method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign(sensorIdent(s), { name })) });
+    sensorEditKey = null;
+    toast('Sensor renamed');
+    loadSensors();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function removeSensor(s) {
+  try {
+    await api('api/sensors', { method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sensorIdent(s)) });
+    confirmingSensorRemove = null;
+    toast('Removed from Home Assistant');
+    loadSensors();
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function loadSensors() {
   try {
     const data = await api('api/sensors');
-    renderSensors(data.sensors || []);
+    lastSensors = data.sensors || [];
+    if (sensorEditKey) return;   // keep an open name form from being wiped
+    renderSensors(lastSensors);
   } catch (e) { /* transient */ }
 }
 
@@ -597,3 +819,4 @@ setInterval(loadDevices, 2000);
 setInterval(loadEvents, 2000);
 setInterval(loadSensors, 5000);
 setInterval(loadStatus, 10000);
+setInterval(renderListen, 5000);   // keep ages + Recent/Older grouping live

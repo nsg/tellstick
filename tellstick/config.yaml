@@ -26,6 +26,7 @@ options:
       name: Example device two
       protocol: everflourish
       unit: "2"
+  sensors: []
 schema:
   devices:
     - code: str?
@@ -41,6 +42,11 @@ schema:
       system: str?
       unit: str?
       units: str?
+  sensors:
+    - name: str
+      protocol: str
+      sensor_id: int
+      model: str?
 startup: system
 usb: true
 init: false

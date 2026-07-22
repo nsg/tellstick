@@ -31,7 +31,8 @@ Images are built by this repository's CI and published to
   disappear in Home Assistant immediately via MQTT discovery, with no
   `configuration.yaml` editing. Dimmers become `light` entities with brightness,
   switches become `switch` entities, and temperature/humidity sensors are
-  auto-discovered.
+  exposed as `sensor` entities once you explicitly **add them to Home Assistant**
+  and name them in the web UI.
 - **Listen mode** — capture RF signals from a TellStick Duo and pair devices by
   pressing their remote. State stays in sync when devices are controlled from
   physical RF remotes.
