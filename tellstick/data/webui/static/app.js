@@ -275,7 +275,9 @@ async function removeDevice(id) {
 async function loadDevices() {
   try {
     const data = await api('api/devices');
-    renderDevices(data.devices || []);
+    knownDevices = data.devices || [];
+    renderDevices(knownDevices);
+    renderListen();   // matcher depends on the device list
   } catch (e) { /* transient poll error, stay quiet */ }
 }
 
@@ -409,9 +411,29 @@ function maybePromptLearn(device) {
 const RECENT_WINDOW = 120;      // seconds; signals last seen within this go in "Recent"
 // signature -> {event, count, firstSeen, lastSeen} (timestamps are epoch seconds)
 const listenSeen = new Map();
+let knownDevices = [];          // latest api/devices list, for the added-matcher
+let listenAddedOpen = false;    // open state of the "Already added" listen section
 
 function eventSig(ev) {
   return [ev.protocol, ev.model, ev.house, ev.unit, ev.code].map(x => x ?? '').join('|');
+}
+
+// The configured device a received signal already belongs to, or null. A match
+// means same protocol and equal house/unit/code (trimmed strings); model is
+// ignored because remotes often report a different model variant than the
+// configured device.
+function matchedDevice(ev) {
+  const norm = v => (v == null ? '' : String(v).trim());
+  for (const d of knownDevices) {
+    if (norm(d.protocol) !== norm(ev.protocol)) continue;
+    const p = d.parameters || {};
+    if (norm(p.house) === norm(ev.house) &&
+        norm(p.unit) === norm(ev.unit) &&
+        norm(p.code) === norm(ev.code)) {
+      return d;
+    }
+  }
+  return null;
 }
 
 // Fold an event into the listen model. The DOM is (re)built by renderListen().
@@ -429,7 +451,7 @@ function addListenRow(ev) {
   listenSeen.set(sig, { event: ev, count: ev.count || 1, firstSeen: ts, lastSeen: ts });
 }
 
-function listenRowNode(entry) {
+function listenRowNode(entry, device) {
   const ev = entry.event;
   const bits = [];
   if (ev.house != null) bits.push(`house ${ev.house}`);
@@ -439,31 +461,56 @@ function listenRowNode(entry) {
 
   const title = [ev.protocol, ev.model].filter(Boolean).join(' / ');
   const clock = new Date(entry.lastSeen * 1000).toLocaleTimeString();
+  const inner = el('div', {},
+    el('div', { text: title }),
+    el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' }),
+    el('div', { class: 'lseen', text: `${timeAgo(entry.lastSeen)} · ${clock}` }));
+  if (device) {
+    inner.append(el('div', { class: 'lmatch', text: `→ ${device.name} #${device.id}` }));
+  }
   return el('button', { class: 'listen-row', type: 'button',
     onclick: () => prefillFromEvent(ev) },
-    el('div', {},
-      el('div', { text: title }),
-      el('div', { class: 'lmeta', text: bits.join(' · ') || 'signal' }),
-      el('div', { class: 'lseen', text: `${timeAgo(entry.lastSeen)} · ${clock}` })),
+    inner,
     el('span', { class: 'badge', text: `×${entry.count}` }));
 }
 
-// Rebuild the listen list: newest-first, grouped into Recent / Older.
+// Rebuild the listen list: newest-first, grouped into Recent / Older, with
+// signals that already match a configured device tucked into a collapsed
+// "Already added" section at the bottom.
 function renderListen() {
   const list = $('#listen-list');
   list.textContent = '';
   const entries = Array.from(listenSeen.values()).sort((a, b) => b.lastSeen - a.lastSeen);
   $('#listen-empty').hidden = entries.length > 0;
 
+  const added = [];
+  const fresh = [];
+  for (const entry of entries) {
+    const device = matchedDevice(entry.event);
+    if (device) added.push({ entry, device });
+    else fresh.push(entry);
+  }
+
   const now = Math.floor(Date.now() / 1000);
   const groups = [
-    { label: 'Recent', rows: entries.filter(e => now - e.lastSeen <= RECENT_WINDOW) },
-    { label: 'Older',  rows: entries.filter(e => now - e.lastSeen > RECENT_WINDOW) },
+    { label: 'Recent', rows: fresh.filter(e => now - e.lastSeen <= RECENT_WINDOW) },
+    { label: 'Older',  rows: fresh.filter(e => now - e.lastSeen > RECENT_WINDOW) },
   ];
   for (const g of groups) {
     if (!g.rows.length) continue;
     list.append(el('div', { class: 'listen-group', text: g.label }));
     for (const entry of g.rows) list.append(listenRowNode(entry));
+  }
+
+  if (added.length) {
+    const body = el('div', { class: 'listen-list' });
+    for (const m of added) body.append(listenRowNode(m.entry, m.device));
+    const details = el('details', { class: 'added-details' },
+      el('summary', { text: `Already added (${added.length})` }),
+      body);
+    details.open = listenAddedOpen;
+    details.addEventListener('toggle', () => { listenAddedOpen = details.open; });
+    list.append(details);
   }
 }
 
@@ -521,6 +568,7 @@ async function loadEvents() {
 let lastSensors = [];              // cache so UI toggles re-render without a poll
 let sensorEditKey = null;          // key with an open add/rename name form
 let confirmingSensorRemove = null; // key awaiting remove confirmation
+let sensorsAddedOpen = false;      // open state of the "Already added" sensors section
 
 // Stable UI key + wire identity ((protocol, model, sensor_id)) for a sensor.
 function sensorKey(s) {
@@ -589,27 +637,64 @@ function sensorHaCell(s) {
   return cell;
 }
 
+function sensorRow(s) {
+  const d = s.data || {};
+  const ids = s.entity_ids || {};
+  const reading = (value, id) => {
+    const cell = el('td', { class: 'sreading' }, el('div', { text: value }));
+    if (id) cell.append(entityChip(id));
+    return cell;
+  };
+  return el('tr', {},
+    el('td', { text: [s.protocol, s.model].filter(Boolean).join(' / ') }),
+    el('td', { text: s.sensor_id != null ? String(s.sensor_id) : '' }),
+    reading(d.temperature != null ? `${d.temperature}°` : '—',
+      d.temperature != null ? ids.temperature : null),
+    reading(d.humidity != null ? `${d.humidity}%` : '—',
+      d.humidity != null ? ids.humidity : null),
+    el('td', { text: s.ts ? timeAgo(s.ts) : '' }),
+    sensorHaCell(s));
+}
+
+function sensorsTable(rows) {
+  const tbody = el('tbody', {});
+  for (const s of rows) tbody.append(sensorRow(s));
+  return el('table', { class: 'sensors' },
+    el('thead', {}, el('tr', {},
+      el('th', { text: 'Protocol / model' }),
+      el('th', { text: 'ID' }),
+      el('th', { text: 'Temp' }),
+      el('th', { text: 'Humidity' }),
+      el('th', { text: 'Updated' }),
+      el('th', { text: 'Home Assistant' }))),
+    tbody);
+}
+
+// Not-yet-added sensors fill the main table; sensors already added to HA move
+// into a collapsed "Already added" section at the bottom.
 function renderSensors(sensors) {
-  $('#sensors-empty').hidden = sensors.length > 0;
+  const notAdded = sensors.filter(s => !s.added);
+  const added = sensors.filter(s => s.added);
+
+  const empty = $('#sensors-empty');
+  empty.hidden = notAdded.length > 0;
+  empty.textContent = sensors.length
+    ? 'All seen sensors are added'
+    : 'No sensor readings yet.';
+
   const tb = $('#sensor-rows');
   tb.textContent = '';
-  for (const s of sensors) {
-    const d = s.data || {};
-    const ids = s.entity_ids || {};
-    const reading = (value, id) => {
-      const cell = el('td', { class: 'sreading' }, el('div', { text: value }));
-      if (id) cell.append(entityChip(id));
-      return cell;
-    };
-    tb.append(el('tr', {},
-      el('td', { text: [s.protocol, s.model].filter(Boolean).join(' / ') }),
-      el('td', { text: s.sensor_id != null ? String(s.sensor_id) : '' }),
-      reading(d.temperature != null ? `${d.temperature}°` : '—',
-        d.temperature != null ? ids.temperature : null),
-      reading(d.humidity != null ? `${d.humidity}%` : '—',
-        d.humidity != null ? ids.humidity : null),
-      el('td', { text: s.ts ? timeAgo(s.ts) : '' }),
-      sensorHaCell(s)));
+  for (const s of notAdded) tb.append(sensorRow(s));
+
+  const wrap = $('#sensors-added');
+  wrap.textContent = '';
+  if (added.length) {
+    const details = el('details', { class: 'added-details' },
+      el('summary', { text: `Already added (${added.length})` }),
+      sensorsTable(added));
+    details.open = sensorsAddedOpen;
+    details.addEventListener('toggle', () => { sensorsAddedOpen = details.open; });
+    wrap.append(details);
   }
 }
 

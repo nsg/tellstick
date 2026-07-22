@@ -143,6 +143,14 @@ button { font-family: inherit; }
 .listen-row .lseen { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .listen-group { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 6px; }
 .listen-group:first-child { margin-top: 0; }
+.listen-row .lmatch { font-size: 11px; color: var(--accent); margin-top: 2px; }
+
+/* Collapsed "Already added" sections (listen list + sensors) */
+.added-details { margin-top: 10px; }
+.added-details > summary { color: var(--muted); font-size: 13px; cursor: pointer; padding: 4px 0; user-select: none; }
+.added-details > summary:hover { color: var(--accent); }
+.added-details[open] > summary { margin-bottom: 8px; }
+.added-details .listen-list { margin-top: 8px; }
 .badge { background: var(--accent); color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 11px; }
 
 /* Form */
