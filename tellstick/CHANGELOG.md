@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **New Home Assistant look and feel.** The web UI is redesigned to read as a
+  native Home Assistant page: HA design tokens (colors, Roboto typography,
+  12px-radius cards), a top app bar with centered underlined tabs, entity-style
+  device rows with toggle switches and Material Design icons, HA-style alerts,
+  forms and data tables — in both light and dark mode, desktop and mobile.
+- **Sensors are no longer added to Home Assistant automatically.** Seen sensors
+  now follow an explicit **"Add to HA"** workflow: pick a sensor on the
+  *Events & sensors* tab, give it a name, and only then is it published via MQTT
+  discovery — named the way you chose (e.g. `sensor.garden_temperature`).
+  Sensors can be renamed (entities keep their identity) or removed from Home
+  Assistant again, and the selection is persisted in the add-on options.
+- **The Listen list is now sorted by time.** Received signals are ordered with
+  the most recent on top, grouped under **Recent** (last 2 minutes) and
+  **Older**, and every row shows when the signal was last received (relative
+  age plus clock time, updating live). A repeating signal jumps back to the
+  top of Recent.
+- **Already-added items are hidden by default.** Signals that match a device
+  you have already configured, and sensors already added to Home Assistant,
+  move into a collapsed "Already added" section at the bottom of their lists —
+  out of the way, but still one click to expand (matched signals show which
+  device they belong to).
+
 ## 3.2.0
 
 - The web UI now shows the exact Home Assistant **entity ID** for every device
