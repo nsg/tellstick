@@ -17,9 +17,9 @@ from urllib.parse import urlsplit, parse_qs
 
 import telldus
 from supervisor import Supervisor
-from mqtt import MqttBridge
+from mqtt import MqttBridge, device_entity_id, sensor_entity_id
 
-VERSION = "3.1.1"
+VERSION = "3.2.0"
 PORT = int(os.environ.get("PORT", "8099"))
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +45,24 @@ _PLACEHOLDER_HTML = (
 )
 
 _VALID_ACTIONS = ("on", "off", "dim", "learn")
+
+_SENSOR_KINDS = ("temperature", "humidity")
+
+
+def _with_entity_id(device):
+    """Return the device dict plus the HA entity id it gets at first creation."""
+    return dict(device, entity_id=device_entity_id(device))
+
+
+def _with_sensor_entity_ids(sensor):
+    """Return the sensor dict plus per-reading HA entity ids."""
+    data = sensor.get("data") or {}
+    entity_ids = {
+        kind: sensor_entity_id(
+            sensor.get("protocol"), sensor.get("sensor_id"), kind)
+        for kind in _SENSOR_KINDS if kind in data
+    }
+    return dict(sensor, entity_ids=entity_ids)
 
 
 class App(object):
@@ -222,7 +240,9 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def _api_list_devices(self):
-        self._send_json(200, {"devices": self.app.backend.list_devices()})
+        devices = [_with_entity_id(d)
+                   for d in self.app.backend.list_devices()]
+        self._send_json(200, {"devices": devices})
 
     def _validate_device_body(self, data, require_name_protocol=True):
         name = data.get("name")
@@ -256,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             self.app.persist()
         if self.app.bridge:
             self.app.bridge.device_added(device)
-        self._send_json(201, {"device": device})
+        self._send_json(201, {"device": _with_entity_id(device)})
 
     def _api_update_device(self, dev_id):
         data = self._read_body()
@@ -273,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
             self.app.persist()
         if self.app.bridge:
             self.app.bridge.device_updated(device, old_device)
-        self._send_json(200, {"device": device})
+        self._send_json(200, {"device": _with_entity_id(device)})
 
     def _api_delete_device(self, dev_id):
         with self.app._lock:
@@ -329,7 +349,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, {"events": events, "last": last})
 
     def _api_sensors(self):
-        self._send_json(200, {"sensors": self.app.backend.get_sensors()})
+        sensors = [_with_sensor_entity_ids(s)
+                   for s in self.app.backend.get_sensors()]
+        self._send_json(200, {"sensors": sensors})
 
     # -- static ------------------------------------------------------------
 

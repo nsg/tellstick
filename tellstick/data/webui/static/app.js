@@ -106,6 +106,43 @@ function toast(msg, kind = 'ok') {
   setTimeout(() => t.remove(), kind === 'err' ? 5000 : 3000);
 }
 
+// Copy text to the clipboard. Ingress may be served over plain http where the
+// async Clipboard API is unavailable, so fall back to a hidden textarea +
+// execCommand('copy'). Never throws; returns whether the copy succeeded.
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) { /* fall through to the execCommand path */ }
+  try {
+    const ta = el('textarea', { 'aria-hidden': 'true' });
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.append(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (_) { return false; }
+}
+
+// A small monospace chip showing an HA entity id; clicking copies it.
+function entityChip(id) {
+  return el('button', {
+    class: 'entity-chip', type: 'button',
+    title: 'Home Assistant entity id — click to copy',
+    onclick: async () => {
+      const ok = await copyText(id);
+      toast(ok ? 'Copied' : `Copy manually: ${id}`);
+    },
+  }, el('span', { text: id }));
+}
+
 function timeAgo(ts) {
   const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
   if (s < 60) return `${s}s ago`;
@@ -206,6 +243,7 @@ function renderDevices(devices) {
     wrap.append(el('div', { class: 'card' },
       el('div', { class: 'cname', text: d.name }),
       el('div', { class: 'cmeta', text: meta }),
+      d.entity_id ? el('div', { class: 'centity' }, entityChip(d.entity_id)) : null,
       actions,
       stateTxt ? el('div', { class: 'cstate', text: stateTxt }) : null,
     ));
@@ -456,11 +494,19 @@ function renderSensors(sensors) {
   tb.textContent = '';
   for (const s of sensors) {
     const d = s.data || {};
+    const ids = s.entity_ids || {};
+    const reading = (value, id) => {
+      const cell = el('td', { class: 'sreading' }, el('div', { text: value }));
+      if (id) cell.append(entityChip(id));
+      return cell;
+    };
     tb.append(el('tr', {},
       el('td', { text: [s.protocol, s.model].filter(Boolean).join(' / ') }),
       el('td', { text: s.sensor_id != null ? String(s.sensor_id) : '' }),
-      el('td', { text: d.temperature != null ? `${d.temperature}°` : '—' }),
-      el('td', { text: d.humidity != null ? `${d.humidity}%` : '—' }),
+      reading(d.temperature != null ? `${d.temperature}°` : '—',
+        d.temperature != null ? ids.temperature : null),
+      reading(d.humidity != null ? `${d.humidity}%` : '—',
+        d.humidity != null ? ids.humidity : null),
       el('td', { text: s.ts ? timeAgo(s.ts) : '' })));
   }
 }

@@ -97,7 +97,8 @@ main { max-width: 780px; margin: 0 auto; padding: 16px; }
   padding: 12px 14px;
 }
 .card .cname { font-weight: 500; font-size: 15px; }
-.card .cmeta { color: var(--muted); font-size: 12px; margin: 2px 0 10px; word-break: break-word; }
+.card .cmeta { color: var(--muted); font-size: 12px; margin: 2px 0 6px; word-break: break-word; }
+.card .centity { margin: 0 0 10px; }
 .card .cstate { font-size: 11px; color: var(--muted); }
 .card-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .dimrow { display: flex; align-items: center; gap: 8px; flex: 1 1 140px; min-width: 140px; }
@@ -156,6 +157,26 @@ button { font-family: inherit; }
 .dev-form input:focus, .dev-form select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .fields .fhint { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; font-weight: normal; }
 .form-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+/* Entity id chip (copyable) */
+.entity-chip {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 7px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.3;
+}
+.entity-chip:hover { border-color: var(--accent); color: var(--accent); }
+.entity-chip:active { transform: translateY(1px); }
+.sreading { white-space: nowrap; }
+.sreading .entity-chip { margin-top: 4px; white-space: normal; }
 
 /* Sensors table */
 .sensors { width: 100%; border-collapse: collapse; font-size: 13px; }

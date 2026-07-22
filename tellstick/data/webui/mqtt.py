@@ -13,6 +13,7 @@ and the rest of the app keeps working. Stdlib + paho only, Python 3.9+.
 
 import json
 import os
+import re
 import sys
 import threading
 
@@ -32,6 +33,51 @@ def _device_component(device):
     """"light" for dim-capable devices (json schema), else "switch"."""
     methods = device.get("methods") or {}
     return "light" if methods.get("dim") else "switch"
+
+
+# Transliteration of common European diacritics to ASCII, mirroring how Home
+# Assistant slugifies a name into an entity id. Keys are lowercase; slugify()
+# lowercases before looking them up.
+_TRANSLIT = {
+    "å": "a", "ä": "a", "à": "a", "á": "a", "â": "a",
+    "ã": "a",
+    "ö": "o", "ò": "o", "ó": "o", "ô": "o", "õ": "o",
+    "ø": "o",
+    "ü": "u", "ù": "u", "ú": "u", "û": "u",
+    "é": "e", "è": "e", "ê": "e", "ë": "e",
+    "í": "i", "ì": "i", "î": "i", "ï": "i",
+    "ñ": "n", "ç": "c", "ý": "y", "ÿ": "y",
+    "æ": "ae", "ß": "ss", "þ": "th", "ð": "d",
+}
+
+_NON_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def slugify(name, fallback=""):
+    """Slugify a name the way Home Assistant derives an entity id.
+
+    Lowercases, transliterates common European diacritics to ASCII, collapses
+    every run of other characters to a single underscore, and strips leading /
+    trailing underscores. Returns ``fallback`` when nothing usable remains.
+    """
+    text = "".join(_TRANSLIT.get(ch, ch) for ch in (name or "").lower())
+    slug = _NON_SLUG.sub("_", text).strip("_")
+    return slug or fallback
+
+
+def device_entity_id(device):
+    """Deterministic HA entity id a device gets at first discovery."""
+    component = _device_component(device)
+    slug = slugify(device.get("name"),
+                   fallback="tellstick_%s" % device.get("id"))
+    return "%s.%s" % (component, slug)
+
+
+def sensor_entity_id(protocol, sensor_id, kind):
+    """Deterministic HA entity id a sensor reading gets at first discovery."""
+    base = "%s_%s_%s" % (protocol, sensor_id, kind)
+    return "sensor.%s" % slugify(
+        base, fallback="tellstick_sensor_%s_%s" % (sensor_id, kind))
 
 
 def _as_number(value):
@@ -316,6 +362,9 @@ class MqttBridge(object):
             # it take the device name instead of "<device> <device>".
             "name": None,
             "unique_id": "tellstick_%s" % dev_id,
+            # Suggest the entity id HA assigns at first creation, matching what
+            # the web UI displays as a copyable string.
+            "default_entity_id": device_entity_id(device),
             "state_topic": self._state_topic(dev_id),
             "command_topic": self._command_topic(dev_id),
             "availability_topic": BRIDGE_STATE_TOPIC,
@@ -382,6 +431,7 @@ class MqttBridge(object):
             config = {
                 "name": kind.capitalize(),
                 "unique_id": "tellstick_sensor_%s_%s" % (base_id, kind),
+                "default_entity_id": sensor_entity_id(protocol, sensor_id, kind),
                 "device_class": device_class,
                 "state_class": "measurement",
                 "unit_of_measurement": unit,

@@ -282,6 +282,20 @@ appear in Home Assistant until a broker is available.
 Each device becomes one Home Assistant device (manufacturer *Telldus*, model
 `<protocol>/<model>`) so it groups cleanly in the UI.
 
+### Entity IDs
+
+The web UI shows the exact Home Assistant entity ID for every device and every
+sensor reading as a small monospace chip — for example `switch.living_room_lamp`
+or `sensor.fineoffset_135_temperature`. Click a chip to copy the ID to the
+clipboard, ready to paste into an automation, script or dashboard.
+
+The bridge suggests this ID to Home Assistant in the discovery message (via the
+MQTT `default_entity_id` option), so the ID you see is the one Home Assistant
+creates. Home Assistant assigns the entity ID **when the entity is first
+created**; per Home Assistant convention, renaming a device afterwards changes
+its friendly name but does **not** move an existing entity ID (the chip still
+shows the deterministic creation-time ID).
+
 ### State stays in sync
 
 The add-on publishes device state back to Home Assistant, so the entity always
