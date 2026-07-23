@@ -13,37 +13,18 @@ a preservation of the last published state
 ([permalink](https://github.com/home-assistant/addons/tree/60abe1c/tellstick))
 and is now developed again.
 
-Version **3.0.0** introduced a **web UI**, opened from the TellStick panel in
-the Home Assistant sidebar, for adding and controlling 433 MHz devices —
-including a "listen" mode that captures a remote button press and turns it into a
-device, replacing the old hand-written configuration workflow. Version **3.1.0**
-adds **MQTT integration**: devices you add, edit or remove in the web UI appear,
-update and disappear in Home Assistant instantly via MQTT discovery. Versioning
-continues from upstream 2.2.0.
+The fork has since grown well past preservation: a **web UI** (served over
+Home Assistant Ingress) for adding, pairing and controlling 433 MHz devices —
+including a "listen" mode that captures a remote button press and turns it into
+a device — and **MQTT-only Home Assistant integration**: devices added, edited
+or removed in the web UI appear, update and disappear in Home Assistant
+instantly via MQTT discovery. Versioning continues from upstream 2.2.0.
 
 Images are built by this repository's CI and published to
-`ghcr.io/nsg/amd64-addon-tellstick`; only amd64 is supported.
-
-## Features
-
-- Web UI (Home Assistant Ingress) to add, control, edit and delete devices.
-- **Instant Home Assistant integration over MQTT** — devices appear, update and
-  disappear in Home Assistant immediately via MQTT discovery, with no
-  `configuration.yaml` editing. Dimmers become `light` entities with brightness,
-  switches become `switch` entities, and temperature/humidity sensors are
-  exposed as `sensor` entities once you explicitly **add them to Home Assistant**
-  and name them in the web UI.
-- **Listen mode** — capture RF signals from a TellStick Duo and pair devices by
-  pressing their remote. State stays in sync when devices are controlled from
-  physical RF remotes.
-- **Guided manual add** with a built-in protocol/parameter reference.
-- **Learn** button for self-learning receivers.
-- Live apply without an add-on restart, persisted back to the add-on options.
-- IKEA protocol support via the new `system` / `units` parameters.
-
-> Requires the **Mosquitto broker** add-on and the **MQTT integration**; broker
-> credentials are fetched automatically from the Supervisor. See the
-> [documentation](./tellstick/DOCS.md) for setup and migration from 2.2.0/3.0.0.
+`ghcr.io/nsg/amd64-addon-tellstick`; only amd64 is supported. Requires the
+**Mosquitto broker** add-on and the **MQTT integration** — see the add-on's
+[documentation](./tellstick/DOCS.md) for details, configuration and migration
+notes.
 
 ## Add-ons
 
@@ -67,6 +48,24 @@ Or add it manually:
 If you are migrating from the official add-on, copy your `devices:` list into
 the new add-on's **Configuration** tab before starting it. See the add-on's
 [documentation](./tellstick/DOCS.md) for the available options.
+
+## Development
+
+Everything lives under [`tellstick/`](./tellstick/): `config.yaml` (add-on
+metadata, options and schema), the `Dockerfile`, and `data/` with the runtime —
+`run.sh` plus the Python web UI / MQTT bridge in `data/webui/` (`app.py`,
+`telldus.py`, `mqtt.py`, `supervisor.py`).
+
+Documentation is split across three files with different audiences:
+
+| File | Rendered | Audience |
+|------|----------|----------|
+| `README.md` (this file) | GitHub only | Developers, contributors, people discovering the project |
+| `tellstick/README.md` | Add-on description page in the HA store | Users about to install, or already using the add-on |
+| `tellstick/DOCS.md` | The add-on's **Documentation** tab | In-depth reference: usage, YAML options, protocols, migration |
+
+When changing a feature or option, keep all three (and
+`tellstick/CHANGELOG.md`) in sync.
 
 ## Releasing
 
