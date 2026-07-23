@@ -270,6 +270,8 @@ class MqttBridge(object):
         if device is None:
             _log("command for unknown device %s" % id_str)
             return
+        _log("command %r for device %d (%s)"
+             % (payload, dev_id, device.get("name") or "?"))
 
         if _device_component(device) == "light":
             self._handle_light_command(dev_id, payload)
