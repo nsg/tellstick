@@ -213,7 +213,7 @@ async function loadStatus() {
   try {
     const s = await api('api/status');
     $('#status').textContent =
-      `v${s.version}${s.mock ? ' · mock' : ''} · ${s.controllers} controller(s)`;
+      `v${s.version}${s.mock ? ' · mock' : ''}`;
     const banner = $('#banner');
     if (s.save === 'memory') {
       banner.textContent = 'Changes are live but could not be saved to the ' +

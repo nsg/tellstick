@@ -332,7 +332,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(200, {
             "version": VERSION,
             "mock": bool(app.backend.mock),
-            "controllers": int(app.backend.controllers()),
             "save": app.save_mode,
             "mqtt": mqtt_status,
         })

@@ -438,11 +438,6 @@ class TelldusBackend(object):
                 return self._device_dict(dev_id)
         return None
 
-    def controllers(self):
-        # Number of configured devices is a reasonable proxy; controllers count
-        # is not exposed by the simple API used here.
-        return self._lib.tdGetNumberOfDevices()
-
     # -- mutations ---------------------------------------------------------
 
     def _apply_device(self, dev_id, name, protocol, model, parameters):
@@ -642,9 +637,6 @@ class MockBackend(object):
         with self._lock:
             dev = self._devices.get(dev_id)
             return self._public(dev) if dev else None
-
-    def controllers(self):
-        return 1
 
     def add_device(self, name, protocol, model=None, parameters=None):
         with self._lock:
