@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.3.1
+
+- **Fix devices captured with Listen getting the wrong model.** Raw events
+  report models like `selflearning` while device models are named
+  `selflearning-switch`; the add-device form fell back to the protocol's
+  first model (`codeswitch`), creating devices that received remote presses
+  fine but transmitted an encoding no receiver understands. The form now
+  resolves the closest matching model. Existing affected devices can be
+  fixed by editing them and selecting the correct model.
+- The MQTT bridge logs each command received from Home Assistant, so the
+  add-on log shows whether a toggle actually reached the bridge.
+- The web UI no longer logs successful HTTP requests — only failures
+  (status 400 and up) — keeping the add-on log readable.
+
 ## 3.3.0
 
 **Breaking:** sensors previously auto-discovered in Home Assistant will
