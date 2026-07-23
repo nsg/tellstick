@@ -587,11 +587,14 @@ function prefillFromEvent(ev) {
   // Only keep params meaningful for a manual entry.
   const parameters = {};
   ['house', 'unit', 'code'].forEach(k => { if (ev[k] != null) parameters[k] = String(ev[k]); });
-  // Choose a model that exists for this protocol, defaulting to the first.
+  // Choose a model that exists for this protocol: exact match first, then a
+  // prefix match — raw events report e.g. "selflearning" where the device
+  // model is "selflearning-switch" — defaulting to the first.
   let model;
   if (MATRIX[ev.protocol]) {
     const models = protoModels(ev.protocol);
-    model = (ev.model && models.includes(ev.model)) ? ev.model : models[0];
+    model = (ev.model && models.includes(ev.model)) ? ev.model
+      : (ev.model && models.find(m => m.startsWith(ev.model))) || models[0];
   }
   // Switch to manual view so the form shows, then populate.
   $('.mode[data-mode="manual"]').setAttribute('aria-selected', 'true');
