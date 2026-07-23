@@ -63,8 +63,12 @@ remote or wall switch.
    parameters — you only need to type a name.
 5. Save. The device is added live and starts working immediately.
 
-Repeated identical signals are grouped together with a count, so holding a
-button does not flood the list.
+Signals are sorted with the most recent on top, grouped under **Recent** (last
+2 minutes) and **Older**, and every row shows when the signal was last
+received. Repeated identical signals are grouped together with a count, so
+holding a button does not flood the list. Signals that match a device you have
+already configured are moved into a collapsed **Already added** section at the
+bottom, showing which device they belong to.
 
 > Listen mode requires a **TellStick Duo** (or another controller with a
 > receiver). The original TellStick can only transmit.
@@ -203,6 +207,15 @@ be configured at all before this release.
 
 > Values that look like numbers (`unit`, `code`, `system`, `units`, `fade`)
 > should be quoted as strings in YAML, as in the examples above.
+
+### Option: `sensors` (optional)
+
+The list of 433 MHz sensors you have added to Home Assistant. It is **managed
+by the web UI**: **Add to HA** on the *Events & sensors* tab appends an entry,
+renaming updates it, and **Remove from HA** deletes it — you normally never
+edit this list by hand. Each entry records the sensor's `name`, `protocol`,
+`sensor_id` and (optionally) `model`. Like `devices`, it lives in the add-on
+options so your added sensors survive restarts and are included in backups.
 
 ## Protocol reference
 
