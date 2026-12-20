@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.3.2
+
+- **Fix MQTT staying unavailable after a Home Assistant restart.** If the
+  Mosquitto broker add-on was not ready when TellStick started, the add-on
+  gave up until it was restarted by hand. It now keeps checking in the
+  background and connects as soon as the broker is available.
+- The add-on now starts in the `services` stage, after the Mosquitto broker.
+
 ## 3.3.1
 
 - **Fix devices captured with Listen getting the wrong model.** Raw events
