@@ -19,6 +19,9 @@ import threading
 
 DISCOVERY_PREFIX = "homeassistant"
 BRIDGE_STATE_TOPIC = "tellstick/bridge/state"
+# Seconds between broker lookups while none is registered (doubles up to max).
+RESOLVE_RETRY_MIN = 5
+RESOLVE_RETRY_MAX = 60
 ORIGIN = {
     "name": "tellstick-addon",
     "support_url": "https://github.com/nsg/tellstick",
@@ -114,6 +117,7 @@ class MqttBridge(object):
         self._connected = False
         self._configured = False
         self._lock = threading.Lock()
+        self._stop = threading.Event()
 
     # -- public status -----------------------------------------------------
 
@@ -129,7 +133,9 @@ class MqttBridge(object):
         """Resolve the broker, connect, and wire up backend listeners.
 
         Safe to call unconditionally: on any failure the bridge simply stays
-        "unavailable" and the rest of the app keeps running.
+        "unavailable" and the rest of the app keeps running. The broker add-on
+        only registers with the Supervisor once it is up, which may be after
+        this add-on starts, so a failed lookup is retried in the background.
         """
         try:
             import paho.mqtt.client as mqtt  # noqa: WPS433 (lazy import)
@@ -138,19 +144,40 @@ class MqttBridge(object):
             return
         self._paho = mqtt
 
-        config = self._resolve_broker()
-        if not config:
-            _log("no MQTT broker configured; bridge unavailable")
-            return
-
         # Backend state changes -> MQTT (registered before connect; publishing
         # is gated on an active connection).
         self.backend.add_device_listener(self._on_device_event)
         if hasattr(self.backend, "sensors"):
             self.backend.sensors.add_listener(self._on_sensor_event)
 
+        if self._try_start():
+            return
+        if not self.supervisor.available:
+            _log("no MQTT broker configured; bridge unavailable")
+            return
+        _log("no MQTT broker available yet; will keep checking")
+        threading.Thread(target=self._retry_start, name="mqtt-resolve",
+                         daemon=True).start()
+
+    def _try_start(self):
+        """Look up the broker and connect; False if there is none (yet)."""
+        try:
+            config = self._resolve_broker()
+        except Exception as exc:  # noqa: BLE001
+            _log("broker lookup failed: %s" % exc)
+            return False
+        if not config:
+            return False
         self._configured = True
         self._connect(config)
+        return True
+
+    def _retry_start(self):
+        delay = RESOLVE_RETRY_MIN
+        while not self._stop.wait(delay):
+            if self._try_start():
+                return
+            delay = min(delay * 2, RESOLVE_RETRY_MAX)
 
     def _resolve_broker(self):
         """Return a broker config dict or None.
@@ -212,6 +239,7 @@ class MqttBridge(object):
             _log("connect failed: %s" % exc)
 
     def close(self):
+        self._stop.set()
         if self._client is not None:
             try:
                 self._publish(BRIDGE_STATE_TOPIC, "offline", retain=True)

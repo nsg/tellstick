@@ -47,7 +47,7 @@ schema:
       protocol: str
       sensor_id: int
       model: str?
-startup: system
+startup: services
 usb: true
 init: false
 services:

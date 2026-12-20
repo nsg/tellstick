@@ -279,7 +279,9 @@ The TellStick add-on fetches the broker credentials automatically from the
 Supervisor, so there is **no MQTT configuration to fill in** on the add-on side.
 If no broker is reachable the add-on still runs — you can add, pair and control
 devices from the web UI — but the web UI shows a warning banner and no entities
-appear in Home Assistant until a broker is available.
+appear in Home Assistant until a broker is available. The add-on keeps checking
+for a broker in the background (at least once a minute) and connects on its own,
+so the start order does not matter and no restart is needed.
 
 ### How discovery works
 
